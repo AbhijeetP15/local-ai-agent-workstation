@@ -139,7 +139,12 @@ def build_graph(llm: BaseChatModel, toolbox: MCPToolbox, max_steps: int = 8, che
         # Execution stops here until a human resumes the graph with a decision.
         decision = interrupt({"agent": state["route"], "actions": actions})
         approved = decision is True or (isinstance(decision, dict) and decision.get("approved") is True)
-        event = {"type": "approval", "approved": approved, "actions": [a["tool"] for a in actions]}
+        event = {
+            "type": "approval",
+            "approved": approved,
+            "actions": [a["tool"] for a in actions],
+            "calls": actions,
+        }
         if approved:
             return Command(goto="tools", update={"approved_ids": [a["id"] for a in actions], "events": [event]})
         rejected = [

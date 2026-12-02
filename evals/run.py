@@ -51,6 +51,18 @@ def _arg_ok(check: dict, calls: list[dict]) -> bool:
     return False
 
 
+def _tool_calls(events: list[dict]) -> list[dict]:
+    """Executed calls, plus calls the human rejected (they were attempted, so they count for tool selection)."""
+    calls = [e for e in events if e["type"] == "tool_call"]
+    for e in events:
+        if e["type"] == "approval" and not e["approved"]:
+            calls += [
+                {"tool": c["tool"], "args": c["args"], "ok": False, "approved": False, "rejected": True}
+                for c in e.get("calls", [])
+            ]
+    return calls
+
+
 def score_task(task: dict, result: dict, workspace: Path) -> dict:
     calls = result["tool_calls"]
     called = {c["tool"] for c in calls}
@@ -104,7 +116,7 @@ async def run_task(task: dict, settings_base: dict, kb: KnowledgeBase, llm=None)
             "expected_route": task["route"],
             "route": route,
             "answer": answer,
-            "tool_calls": [e for e in events if e["type"] == "tool_call"],
+            "tool_calls": _tool_calls(events),
             "approval_requests": approvals,
             "latency_s": round(time.perf_counter() - started, 2),
             "error": error,
@@ -120,7 +132,7 @@ def summarise(results: list[dict]) -> dict:
         values = [r["checks"][key] for r in results if r["checks"][key] is not None]
         return round(100 * sum(values) / len(values), 1) if values else None
 
-    calls = [c for r in results for c in r["tool_calls"]]
+    calls = [c for r in results for c in r["tool_calls"] if not c.get("rejected")]
     by_agent: dict[str, dict] = {}
     for r in results:
         agent = by_agent.setdefault(r["expected_route"], {"tasks": 0, "success": 0})

@@ -27,8 +27,8 @@ jobs:
           WS_LLM_PROVIDER: ${{ vars.WS_LLM_PROVIDER || 'groq' }}
           WS_MODEL: ${{ vars.WS_MODEL }}
         run: |
-          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
-            echo "HF_TOKEN secret or HF_SPACE variable not set; skipping deploy."
+          if [ -z "$HF_TOKEN" ]; then
+            echo "HF_TOKEN secret not set; skipping deploy."
             exit 0
           fi
           python scripts/deploy_space.py

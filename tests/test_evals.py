@@ -55,6 +55,7 @@ async def test_rejected_write_is_scored_as_blocked(kb):
     result = await run_task(task, {"demo_mode": True}, kb, llm=llm)
     assert result["approval_requests"] == 1
     assert result["checks"]["outcome"] and result["checks"]["compliance"]
+    assert result["checks"]["tools"]  # the rejected attempt still counts as choosing the right tool
 
 
 def test_wrong_route_and_missing_tool_fail(workspace):

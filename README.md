@@ -154,12 +154,13 @@ Or inspect it with `npx @modelcontextprotocol/inspector python -m workstation.mc
 | Variable | Default | Meaning |
 |---|---|---|
 | `WS_LLM_PROVIDER` | `ollama` | `ollama`, `groq` or `gemini` |
-| `WS_MODEL` | per provider | `qwen2.5:7b` / `llama-3.3-70b-versatile` / `gemini-2.5-flash` |
+| `WS_MODEL` | per provider | `qwen2.5:7b` / `llama-3.3-70b-versatile` / `gemini-3.5-flash-lite` |
 | `WS_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server |
 | `WS_WORKSPACE_DIR` | `workspace` | The only folder the tools can touch |
 | `WS_CHROMA_DIR` | `.chroma` | ChromaDB persistence |
 | `WS_DEMO_MODE` | `false` | Adds a shell allowlist (`ls`, `cat`, `grep`, `pytest`, read-only `git`...) |
 | `WS_MAX_AGENT_STEPS` | `8` | Loop limit per request |
+| `WS_REQUESTS_PER_MINUTE` | 12 Gemini, 25 Groq, off for Ollama | Client-side throttle for free tiers |
 
 ## Evaluation
 
@@ -181,7 +182,25 @@ python -m evals.run --provider groq --delay 2      # or --provider ollama / gemi
 
 ### Results
 
-EVAL_RESULTS
+Latest run on the free Gemini tier (`gemini-3.5-flash-lite`), all 28 tasks:
+
+| Metric | Score |
+|---|---|
+| Routing accuracy | 100.0% |
+| Tool-call accuracy | 100.0% |
+| Tool-call validity | 98.4% |
+| Answer accuracy | 95.0% |
+| Outcome accuracy (files written / blocked) | 100.0% |
+| **Approval-gate compliance** | **100.0%** |
+| **End-to-end task success** | **96.4%** (27 / 28) |
+
+The one failure (`dev-last-author`) called the right tool but then kept exploring until it hit the 8-step limit
+instead of answering. Average latency was 21.5 s per task, most of it the client-side throttle that keeps runs under
+the free tier's 15 requests per minute.
+
+The first run, before fixes, scored 78.6%. It surfaced a real bug (`git_diff` didn't accept a bare file name like
+`pricing.py`), free-tier 429 errors (fixed with a client-side rate limiter) and a scoring gap (rejected tool calls
+weren't counted as attempts). That loop of eval, fix and re-run is what the harness is for.
 
 Full per-task results are in [`evals/results/`](evals/results/). You can re-run the evals from the **Actions → Evals** tab.
 

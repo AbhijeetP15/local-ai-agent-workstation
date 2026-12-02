@@ -2,7 +2,7 @@
 
 Run by .github/workflows/deploy.yml on every push to main. Needs:
   HF_TOKEN       a Hugging Face token with write access
-  HF_SPACE       e.g. "your-username/local-ai-agent-workstation"
+  HF_SPACE       optional, defaults to "<your-hf-username>/local-ai-agent-workstation"
   GROQ_API_KEY   (and/or GOOGLE_API_KEY) stored as Space secrets for the LLM
 """
 
@@ -16,7 +16,16 @@ from pathlib import Path
 from huggingface_hub import HfApi
 
 ROOT = Path(__file__).resolve().parent.parent
-INCLUDE = ["Dockerfile", ".dockerignore", "pyproject.toml", "app.py", "LICENSE", "workstation", "sample_workspace", "evals"]
+INCLUDE = [
+    "Dockerfile",
+    ".dockerignore",
+    "pyproject.toml",
+    "app.py",
+    "LICENSE",
+    "workstation",
+    "sample_workspace",
+    "evals",
+]
 
 SPACE_README = """---
 title: Local AI Agent Workstation
@@ -36,9 +45,10 @@ on a free-tier LLM API. Clone the repo to run it fully locally with Ollama.
 
 
 def main() -> None:
-    token, space = os.environ["HF_TOKEN"], os.environ["HF_SPACE"]
-    provider = os.getenv("WS_LLM_PROVIDER", "groq")
+    token = os.environ["HF_TOKEN"]
     api = HfApi(token=token)
+    space = os.getenv("HF_SPACE") or f"{api.whoami()['name']}/local-ai-agent-workstation"
+    provider = os.getenv("WS_LLM_PROVIDER") or "groq"
     api.create_repo(space, repo_type="space", space_sdk="docker", exist_ok=True)
 
     for key in ("GROQ_API_KEY", "GOOGLE_API_KEY"):
@@ -67,6 +77,7 @@ def main() -> None:
             delete_patterns=["*"],
         )
     print(f"Deployed to https://huggingface.co/spaces/{space}")
+    print(f"Live app: https://{space.replace('/', '-').replace('_', '-').lower()}.hf.space")
 
 
 if __name__ == "__main__":

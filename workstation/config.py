@@ -14,7 +14,7 @@ Provider = Literal["ollama", "groq", "gemini"]
 DEFAULT_MODELS: dict[str, str] = {
     "ollama": "qwen2.5:7b",
     "groq": "llama-3.3-70b-versatile",
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-3.5-flash-lite",
 }
 
 
@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     model: str | None = None
     ollama_base_url: str = "http://localhost:11434"
     temperature: float = 0.0
+    # Client-side throttle so free tiers don't return 429s. 0 = no limit.
+    requests_per_minute: float | None = None
 
     # --- Storage -------------------------------------------------------------
     # Every file, Git and shell tool is confined to this directory.
@@ -38,6 +40,12 @@ class Settings(BaseSettings):
     demo_mode: bool = False
     max_agent_steps: int = 8
     max_write_bytes: int = 50_000
+
+    @property
+    def resolved_rpm(self) -> float:
+        if self.requests_per_minute is not None:
+            return self.requests_per_minute
+        return {"gemini": 12, "groq": 25}.get(self.llm_provider, 0)
 
     @property
     def resolved_model(self) -> str:

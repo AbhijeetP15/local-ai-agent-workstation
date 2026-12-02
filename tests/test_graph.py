@@ -64,7 +64,8 @@ async def test_rejected_shell_command_never_runs(settings, kb):
     done = await ws.decide("t3", approved=False)
     assert done.status == "done"
     assert not any(e["type"] == "tool_call" for e in done.events)
-    assert {"type": "approval", "approved": False, "actions": ["run_shell"]} in done.events
+    approval = next(e for e in done.events if e["type"] == "approval")
+    assert approval["approved"] is False and approval["actions"] == ["run_shell"]
     # The agent was told about the rejection.
     assert "REJECTED" in llm.calls[-1][-1].content
 

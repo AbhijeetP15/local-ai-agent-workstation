@@ -48,6 +48,11 @@ def test_git_tools(workspace):
     assert "apply_coupon" in git_tools.git_diff(workspace, "project")
 
 
+@pytest.mark.parametrize("file", ["src/pricing.py", "project/src/pricing.py", "pricing.py"])
+def test_git_diff_accepts_common_path_styles(workspace, file):
+    assert "apply_coupon" in git_tools.git_diff(workspace, "project", file)
+
+
 def test_git_on_non_repo_errors(workspace):
     with pytest.raises(git_tools.GitError):
         git_tools.git_log(workspace, "docs")

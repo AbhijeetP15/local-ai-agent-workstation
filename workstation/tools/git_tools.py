@@ -52,13 +52,22 @@ def git_log(root: Path, repo_path: str = ".", max_count: int = 10) -> str:
     )
 
 
+def _pathspec(root: Path, repo: Path, repo_path: str, file: str) -> str:
+    """Accept a path relative to the repo, relative to the workspace, or a bare file name."""
+    prefix = (repo_path or ".").strip("/").removeprefix("./") + "/"
+    if prefix != "./" and file.startswith(prefix):
+        file = file[len(prefix) :]
+    resolve_in_workspace(root, Path(repo_path or ".") / file)  # still must stay inside the workspace
+    if (repo / file).exists() or "/" in file:
+        return file
+    return f"*{Path(file).name}"  # bare name such as "pricing.py": match it in any folder
+
+
 def git_diff(root: Path, repo_path: str = ".", file: str = "", staged: bool = False) -> str:
     repo = _repo(root, repo_path)
     args = ["diff", "--stat", "--patch"]
     if staged:
         args.append("--cached")
     if file:
-        # Validate the file path is inside the workspace too.
-        resolve_in_workspace(root, Path(repo_path or ".") / file)
-        args += ["--", file]
+        args += ["--", _pathspec(root, repo, repo_path, file)]
     return _git(repo, *args) or "No changes"
