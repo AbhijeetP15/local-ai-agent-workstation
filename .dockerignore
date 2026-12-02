@@ -1,0 +1,11 @@
+.venv
+.git
+.github
+**/__pycache__
+.pytest_cache
+.ruff_cache
+workspace
+.chroma
+.env
+evals/results
+tests

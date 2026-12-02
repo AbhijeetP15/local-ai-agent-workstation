@@ -1,0 +1,41 @@
+# Fully local stack: Ollama + the workstation UI. Nothing leaves your machine.
+#   docker compose up --build      then open http://localhost:7860
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
+
+  pull-model:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["ollama", "pull", "${WS_MODEL:-qwen2.5:7b}"]
+    restart: "no"
+
+  workstation:
+    build: .
+    depends_on:
+      pull-model:
+        condition: service_completed_successfully
+    environment:
+      WS_LLM_PROVIDER: ollama
+      WS_MODEL: ${WS_MODEL:-qwen2.5:7b}
+      WS_OLLAMA_BASE_URL: http://ollama:11434
+    ports:
+      - "7860:7860"
+    volumes:
+      - workstation-data:/home/user/data
+
+volumes:
+  ollama:
+  workstation-data:

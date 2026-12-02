@@ -1,0 +1,73 @@
+"""Deploy the public demo to a free Hugging Face Docker Space.
+
+Run by .github/workflows/deploy.yml on every push to main. Needs:
+  HF_TOKEN       a Hugging Face token with write access
+  HF_SPACE       e.g. "your-username/local-ai-agent-workstation"
+  GROQ_API_KEY   (and/or GOOGLE_API_KEY) stored as Space secrets for the LLM
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+from huggingface_hub import HfApi
+
+ROOT = Path(__file__).resolve().parent.parent
+INCLUDE = ["Dockerfile", ".dockerignore", "pyproject.toml", "app.py", "LICENSE", "workstation", "sample_workspace", "evals"]
+
+SPACE_README = """---
+title: Local AI Agent Workstation
+emoji: 🖥️
+colorFrom: indigo
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: true
+license: mit
+short_description: LangGraph multi-agent + MCP tools + RAG + human approval
+---
+
+Live demo of [local-ai-agent-workstation](https://github.com/{repo}). Runs in a sandboxed demo mode
+on a free-tier LLM API. Clone the repo to run it fully locally with Ollama.
+"""
+
+
+def main() -> None:
+    token, space = os.environ["HF_TOKEN"], os.environ["HF_SPACE"]
+    provider = os.getenv("WS_LLM_PROVIDER", "groq")
+    api = HfApi(token=token)
+    api.create_repo(space, repo_type="space", space_sdk="docker", exist_ok=True)
+
+    for key in ("GROQ_API_KEY", "GOOGLE_API_KEY"):
+        if os.getenv(key):
+            api.add_space_secret(space, key, os.environ[key])
+    api.add_space_variable(space, "WS_LLM_PROVIDER", provider)
+    api.add_space_variable(space, "WS_DEMO_MODE", "true")
+    if os.getenv("WS_MODEL"):
+        api.add_space_variable(space, "WS_MODEL", os.environ["WS_MODEL"])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        staging = Path(tmp)
+        for name in INCLUDE:
+            src = ROOT / name
+            if src.is_dir():
+                shutil.copytree(src, staging / name, ignore=shutil.ignore_patterns("__pycache__", "results"))
+            else:
+                shutil.copy2(src, staging / name)
+        repo = os.getenv("GITHUB_REPOSITORY", "AbhijeetP15/local-ai-agent-workstation")
+        (staging / "README.md").write_text(SPACE_README.replace("{repo}", repo), encoding="utf-8")
+        api.upload_folder(
+            folder_path=str(staging),
+            repo_id=space,
+            repo_type="space",
+            commit_message=f"Deploy {os.getenv('GITHUB_SHA', 'local')[:7]}",
+            delete_patterns=["*"],
+        )
+    print(f"Deployed to https://huggingface.co/spaces/{space}")
+
+
+if __name__ == "__main__":
+    main()
