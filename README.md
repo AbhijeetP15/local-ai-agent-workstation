@@ -14,7 +14,7 @@ with **RAG over ChromaDB**, and **must get human approval before any file write 
 **[▶ Try the live demo](https://local-ai-agent-workstation.onrender.com)**. It runs on free hosting with a sandboxed workspace and a free-tier LLM API, so the
 first load after a quiet period can take about a minute while the server wakes up.
 
-![Approval prompt in the web UI](docs/screenshot-approval.png)
+![Live agent board: the Developer agent paused at the approval gate before saving a note](docs/screenshot-approval.png)
 
 ## Features
 
@@ -26,6 +26,7 @@ first load after a quiet period can take about a minute while the server wakes u
 | 🧑‍⚖️ **Human approval** | The graph pauses with LangGraph `interrupt()` before any tool that writes or executes. Nothing runs until you click **Approve** (web) or type `y` (CLI). |
 | 📚 **RAG with ChromaDB** | Documents are chunked, embedded locally (ONNX MiniLM, no API calls) and stored in a persistent ChromaDB collection. |
 | 📏 **Eval harness** | 28 tasks score routing, tool selection and arguments, answer facts, file outcomes and approval-gate compliance. |
+| 📺 **Live agent board** | The web UI streams every graph step: the supervisor handing off the task, each agent's status (thinking, using tools, waiting for you, done), MCP tools lighting up as they are called, and the approval gate. |
 | 🔒 **Sandboxed** | Every path is resolved inside the workspace (no `../`, absolute paths or symlink escapes), shell commands run without a shell, and demo mode adds a command allowlist. |
 | 🔁 **Provider switch** | `ollama` (local, default) · `groq` · `gemini`. Same code, one environment variable. |
 

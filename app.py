@@ -45,6 +45,8 @@ def render_pending(pending: list[dict]) -> str:
         args = action["args"]
         if action["tool"] == "write_file":
             body = f"**write_file** → `{args.get('path')}`\n```\n{str(args.get('content', ''))[:1500]}\n```"
+        elif action["tool"] == "add_note":
+            body = f"**add_note** → *{args.get('title')}*\n\n> {str(args.get('body', ''))[:1500]}"
         elif action["tool"] == "run_shell":
             body = f"**run_shell**\n```bash\n{args.get('command')}\n```"
         else:
