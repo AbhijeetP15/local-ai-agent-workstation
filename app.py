@@ -8,6 +8,7 @@ import os
 
 import gradio as gr
 
+from workstation import board as board_ui
 from workstation.agent import TurnResult, Workstation
 from workstation.config import get_settings
 from workstation.workspace import seed_workspace
@@ -38,28 +39,8 @@ async def get_workstation() -> Workstation:
     return _workstation
 
 
-def render_trace(events: list[dict]) -> str:
-    if not events:
-        return "_The agent's routing decisions, tool calls and approvals will appear here._"
-    lines = []
-    for e in events:
-        if e["type"] == "route":
-            lines.append(f"🧭 **Supervisor → {e['agent']} agent** · {e['reason']}")
-        elif e["type"] == "tool_call":
-            icon = "✅" if e["ok"] else "⚠️"
-            args = json.dumps(e["args"])
-            args = args if len(args) < 140 else args[:140] + "…"
-            lines.append(f"{icon} `{e['tool']}` {args}")
-        elif e["type"] == "approval":
-            verdict = "✅ approved" if e["approved"] else "⛔ rejected"
-            lines.append(f"🧑 **Human {verdict}:** {', '.join(e['actions'])}")
-        elif e["type"] == "pending":
-            lines.append(f"⏸️ **Waiting for approval:** {', '.join(e['actions'])}")
-    return "\n\n".join(lines)
-
-
 def render_pending(pending: list[dict]) -> str:
-    parts = ["### ⏸️ Approval required", "The agent wants to run:"]
+    parts = ["### ⏸️ Approval required", "The agent paused and wants to run:"]
     for action in pending:
         args = action["args"]
         if action["tool"] == "write_file":
@@ -72,50 +53,72 @@ def render_pending(pending: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def _apply(result: TurnResult, history: list, trace: list):
-    trace = trace + result.events
-    if result.status == "needs_approval":
-        trace.append({"type": "pending", "actions": [a["tool"] for a in result.pending]})
-        return history, trace, gr.update(value=render_pending(result.pending)), gr.update(visible=True)
-    history = history + [{"role": "assistant", "content": result.answer or "(no answer)"}]
-    return history, trace, gr.update(value=""), gr.update(visible=False)
+def _view(history, board, pending_md=None, show_pending=None, box=None):
+    """Bundle every output the chat handlers update, in one place."""
+    return (
+        history,
+        gr.update() if box is None else box,
+        board_ui.render_board(board),
+        board_ui.render_log(board),
+        board,
+        gr.update() if pending_md is None else gr.update(value=pending_md),
+        gr.update() if show_pending is None else gr.update(visible=show_pending),
+    )
 
 
-async def on_send(message: str, history: list, trace: list, thread_id: str, turns: int):
+async def _run(stream, history: list, board: dict):
+    """Drive one streamed graph run, yielding a UI frame after every agent step."""
+    try:
+        async for item in stream:
+            if isinstance(item, TurnResult):
+                if item.status == "needs_approval":
+                    board = board_ui.mark_waiting(board, item.pending)
+                    yield _view(history, board, render_pending(item.pending), True)
+                else:
+                    board = board_ui.finish(board)
+                    history = history + [{"role": "assistant", "content": item.answer or "(no answer)"}]
+                    yield _view(history, board, "", False)
+                return
+            board = board_ui.apply_step(board, item)
+            yield _view(history, board)
+    except Exception as exc:  # noqa: BLE001 - surface provider / rate-limit errors in the UI
+        board = board_ui.fail(board, f"{type(exc).__name__}: {exc}")
+        history = history + [{"role": "assistant", "content": f"⚠️ {type(exc).__name__}: {exc}"}]
+        yield _view(history, board, "", False)
+
+
+async def on_send(message: str, history: list, board: dict, thread_id: str, turns: int):
     message = (message or "").strip()
     if not message:
-        return history, "", render_trace(trace), trace, gr.update(), gr.update(), turns
+        yield (*_view(history, board), turns)
+        return
     if turns >= MAX_TURNS_PER_SESSION:
         history = history + [{"role": "assistant", "content": "Demo limit reached for this session. Refresh the page."}]
-        return history, "", render_trace(trace), trace, gr.update(), gr.update(), turns
+        yield (*_view(history, board), turns)
+        return
     history = history + [{"role": "user", "content": message}]
-    try:
-        ws = await get_workstation()
-        result = await ws.send(message, thread_id)
-    except Exception as exc:  # noqa: BLE001 - show provider/rate-limit errors in the chat
-        history = history + [{"role": "assistant", "content": f"⚠️ {type(exc).__name__}: {exc}"}]
-        return history, "", render_trace(trace), trace, gr.update(), gr.update(visible=False), turns + 1
-    history, trace, pending_md, pending_box = _apply(result, history, trace)
-    return history, "", render_trace(trace), trace, pending_md, pending_box, turns + 1
+    board = board_ui.start_turn(board, message)
+    yield (*_view(history, board, "", False, box=""), turns + 1)
+    ws = await get_workstation()
+    async for frame in _run(ws.stream(thread_id, message=message), history, board):
+        yield (*frame, turns + 1)
 
 
-async def on_decide(approved: bool, history: list, trace: list, thread_id: str):
-    try:
-        ws = await get_workstation()
-        result = await ws.decide(thread_id, approved=approved)
-    except Exception as exc:  # noqa: BLE001
-        history = history + [{"role": "assistant", "content": f"⚠️ {type(exc).__name__}: {exc}"}]
-        return history, render_trace(trace), trace, gr.update(), gr.update(visible=False)
-    history, trace, pending_md, pending_box = _apply(result, history, trace)
-    return history, render_trace(trace), trace, pending_md, pending_box
+async def _decide(approved: bool, history: list, board: dict, thread_id: str):
+    ws = await get_workstation()
+    yield _view(history, board, "", False)
+    async for frame in _run(ws.stream(thread_id, approved=approved), history, board):
+        yield frame
 
 
-async def on_approve(history: list, trace: list, thread_id: str):
-    return await on_decide(True, history, trace, thread_id)
+async def on_approve(history: list, board: dict, thread_id: str):
+    async for frame in _decide(True, history, board, thread_id):
+        yield frame
 
 
-async def on_reject(history: list, trace: list, thread_id: str):
-    return await on_decide(False, history, trace, thread_id)
+async def on_reject(history: list, board: dict, thread_id: str):
+    async for frame in _decide(False, history, board, thread_id):
+        yield frame
 
 
 def list_workspace() -> str:
@@ -126,73 +129,110 @@ def list_workspace() -> str:
 
 async def on_reset():
     seed_workspace(settings.workspace_dir, reset=True)
-    return list_workspace(), [], [], render_trace([]), Workstation.new_thread(), gr.update(visible=False), 0
+    board = board_ui.new_board()
+    return (
+        list_workspace(),
+        [],
+        board,
+        board_ui.render_board(board),
+        board_ui.render_log(board),
+        Workstation.new_thread(),
+        gr.update(visible=False),
+        0,
+    )
 
 
-CSS = """
-#pending {border: 2px solid #f59e0b; border-radius: 10px; padding: 12px;}
+CSS = (
+    board_ui.BOARD_CSS
+    + """
+#pending {border: 2px solid #f59e0b; border-radius: 14px; padding: 12px; animation: wsbAmber 1.2s infinite;}
+#hero h1 {margin-bottom: 4px;}
+.ws-badges {display:flex; flex-wrap:wrap; gap:8px; margin:6px 0 2px;}
+.ws-badge {font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid rgba(148,163,184,.3);}
+.ws-badge.local {background:rgba(52,211,153,.12); color:#10b981; border-color:rgba(52,211,153,.4);}
+.ws-badge.cloud {background:rgba(245,158,11,.12); color:#d97706; border-color:rgba(245,158,11,.4);}
 footer {display: none !important;}
 """
+)
+
+
+def hero_html() -> str:
+    if settings.llm_provider == "ollama":
+        privacy = '<span class="ws-badge local">🔒 100% local · Ollama · nothing leaves this machine</span>'
+    else:
+        privacy = (
+            f'<span class="ws-badge cloud">☁️ Public demo on the free {settings.llm_provider} API. '
+            "Clone the repo to run it 100% locally with Ollama</span>"
+        )
+    return f"""
+    <div id="hero">
+      <h1>🖥️ Local AI Agent Workstation</h1>
+      <div>A LangGraph supervisor assigns your task to specialist agents. They work through MCP tools (FastMCP),
+      search documents with ChromaDB, and <b>pause for your approval</b> before writing a file or running a command.</div>
+      <div class="ws-badges">{privacy}
+        <span class="ws-badge">🧠 {settings.llm_provider}:{settings.resolved_model}</span>
+        <span class="ws-badge">📚 Embeddings always local (ONNX)</span>
+        <span class="ws-badge">{"🧪 Sandboxed demo" if settings.demo_mode else "💻 Local mode"}</span>
+        <a class="ws-badge" href="{REPO_URL}" target="_blank">⭐ Source on GitHub</a>
+      </div>
+    </div>"""
 
 
 def build_ui() -> gr.Blocks:
-    mode = "sandboxed public demo" if settings.demo_mode else "local"
     with gr.Blocks(title="Local AI Agent Workstation") as demo:
-        gr.Markdown(
-            f"# 🖥️ Local AI Agent Workstation\n"
-            f"A LangGraph supervisor routes your request to a **Document Q&A**, **Resume Tailoring** or "
-            f"**Developer** agent. Agents use file, Git, notes and document-search tools served over **MCP** "
-            f"(FastMCP), search documents with **ChromaDB**, and **must get your approval** before writing a "
-            f"file or running a command.\n\n"
-            f"Model: `{settings.llm_provider}:{settings.resolved_model}` · Mode: {mode} · "
-            f"[Source code and docs]({REPO_URL})"
-        )
+        gr.HTML(hero_html())
         thread_id = gr.State(Workstation.new_thread)
-        trace = gr.State([])
+        board = gr.State(board_ui.new_board)
         turns = gr.State(0)
-        with gr.Row():
-            with gr.Column(scale=3):
-                chat = gr.Chatbot(height=520, label="Conversation")
-                with gr.Row():
-                    box = gr.Textbox(
-                        placeholder="Ask about the docs, your resume, or the code…",
-                        scale=5,
-                        show_label=False,
-                        autofocus=True,
-                    )
-                    send = gr.Button("Send", variant="primary", scale=1)
-                gr.Examples(EXAMPLES, inputs=box, label="Try one")
-            with gr.Column(scale=2):
+        with gr.Row(equal_height=False):
+            with gr.Column(scale=7):
+                board_html = gr.HTML(board_ui.render_board(board_ui.new_board()), elem_id="board")
+                gr.Markdown("#### Live activity")
+                log_html = gr.HTML(board_ui.render_log(board_ui.new_board()), elem_id="activity")
+            with gr.Column(scale=5):
                 with gr.Group(visible=False, elem_id="pending") as pending_box:
                     pending_md = gr.Markdown()
                     with gr.Row():
                         approve = gr.Button("✅ Approve", variant="primary")
                         reject = gr.Button("⛔ Reject", variant="stop")
-                with gr.Tab("Agent trace"):
-                    trace_md = gr.Markdown(render_trace([]))
-                with gr.Tab("Workspace"):
-                    gr.Markdown("Everything the agents can touch lives in this sandbox. Writes show up here.")
-                    files_md = gr.Markdown(list_workspace)
-                    with gr.Row():
-                        refresh = gr.Button("Refresh")
-                        reset = gr.Button("Reset sandbox")
+                chat = gr.Chatbot(height=430, label="Conversation", show_label=False)
+                with gr.Row():
+                    box = gr.Textbox(
+                        placeholder="Give the agents a task…",
+                        scale=5,
+                        show_label=False,
+                        autofocus=True,
+                    )
+                    send = gr.Button("Send", variant="primary", scale=1)
+                gr.Examples(EXAMPLES, inputs=box, label="Try a task")
+        with gr.Accordion("🗂️ Sandbox workspace (everything the agents can touch)", open=False):
+            files_md = gr.Markdown(list_workspace)
+            with gr.Row():
+                refresh = gr.Button("Refresh")
+                reset = gr.Button("Reset sandbox")
 
+        view = [chat, box, board_html, log_html, board, pending_md, pending_box]
         send_args = dict(
-            fn=on_send,
-            inputs=[box, chat, trace, thread_id, turns],
-            outputs=[chat, box, trace_md, trace, pending_md, pending_box, turns],
+            fn=on_send, inputs=[box, chat, board, thread_id, turns], outputs=[*view, turns], show_progress="hidden"
         )
         send.click(**send_args)
         box.submit(**send_args)
-        decide_outputs = [chat, trace_md, trace, pending_md, pending_box]
-        approve.click(on_approve, [chat, trace, thread_id], decide_outputs)
-        reject.click(on_reject, [chat, trace, thread_id], decide_outputs)
+        approve.click(on_approve, [chat, board, thread_id], view, show_progress="hidden")
+        reject.click(on_reject, [chat, board, thread_id], view, show_progress="hidden")
         refresh.click(list_workspace, outputs=files_md)
-        reset.click(on_reset, outputs=[files_md, chat, trace, trace_md, thread_id, pending_box, turns])
+        reset.click(on_reset, outputs=[files_md, chat, board, board_html, log_html, thread_id, pending_box, turns])
     return demo
 
 
+# The agent board is designed for a dark page, so default the whole app to dark mode.
+DARK_MODE_JS = "() => { document.body.classList.add('dark'); }"
+THEME = gr.themes.Soft(primary_hue="indigo", neutral_hue="slate", font=gr.themes.GoogleFont("Inter"))
+
 if __name__ == "__main__":
     build_ui().queue(default_concurrency_limit=4).launch(
-        server_name=os.getenv("HOST", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")), css=CSS
+        server_name=os.getenv("HOST", "127.0.0.1"),
+        server_port=int(os.getenv("PORT", "7860")),
+        css=CSS,
+        theme=THEME,
+        js=DARK_MODE_JS,
     )

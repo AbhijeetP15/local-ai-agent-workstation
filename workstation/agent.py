@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -52,15 +53,41 @@ class Workstation:
         return uuid.uuid4().hex
 
     async def send(self, message: str, thread_id: str) -> TurnResult:
-        config = self._config(thread_id)
-        snapshot = await self.graph.aget_state(config)
-        self._event_offset[thread_id] = len(snapshot.values.get("events", [])) if snapshot.values else 0
-        await self.graph.ainvoke({"messages": [HumanMessage(message)]}, config)
-        return await self._result(thread_id)
+        result = None
+        async for item in self.stream(thread_id, message=message):
+            result = item
+        return result
 
     async def decide(self, thread_id: str, approved: bool) -> TurnResult:
-        await self.graph.ainvoke(Command(resume={"approved": approved}), self._config(thread_id))
-        return await self._result(thread_id)
+        result = None
+        async for item in self.stream(thread_id, approved=approved):
+            result = item
+        return result
+
+    async def stream(
+        self, thread_id: str, message: str | None = None, approved: bool | None = None
+    ) -> AsyncIterator[dict | TurnResult]:
+        """Run one turn (``message``) or resume after an approval (``approved``), yielding progress.
+
+        Yields one ``{"node", "events", "planned"}`` dict per graph step as it finishes, so a UI can
+        show which agent is working and which tools it is about to call, then the final ``TurnResult``.
+        """
+        config = self._config(thread_id)
+        if message is not None:
+            snapshot = await self.graph.aget_state(config)
+            self._event_offset[thread_id] = len(snapshot.values.get("events", [])) if snapshot.values else 0
+            graph_input: Any = {"messages": [HumanMessage(message)]}
+        else:
+            graph_input = Command(resume={"approved": bool(approved)})
+        async for update in self.graph.astream(graph_input, config, stream_mode="updates"):
+            for node, delta in update.items():
+                if node.startswith("__") or not isinstance(delta, dict):
+                    continue
+                messages = delta.get("messages") or []
+                last = messages[-1] if messages else None
+                planned = [tc["name"] for tc in last.tool_calls] if isinstance(last, AIMessage) else []
+                yield {"node": node, "events": delta.get("events", []), "planned": planned}
+        yield await self._result(thread_id)
 
     async def _result(self, thread_id: str) -> TurnResult:
         snapshot = await self.graph.aget_state(self._config(thread_id))
