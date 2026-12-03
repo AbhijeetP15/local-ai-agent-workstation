@@ -127,19 +127,62 @@ Tests prove each layer (`tests/test_graph.py`), and the eval harness checks comp
 
 ### 1. Fully local with Ollama (private, free)
 
-```bash
-# Install Ollama from https://ollama.com, then pull a model with good tool calling
-ollama pull qwen2.5:7b
+Everything, including the LLM, runs on your own computer. No API keys, no cost, and nothing leaves your machine
+except the web searches the Researcher makes.
 
+**Requirements:** Python 3.11+, Git, and about 6 GB of free disk space.
+
+**Step 1: install Ollama** from [ollama.com/download](https://ollama.com/download) (Windows, macOS or Linux), or:
+
+```bash
+winget install Ollama.Ollama                          # Windows
+brew install ollama                                   # macOS
+curl -fsSL https://ollama.com/install.sh | sh         # Linux
+```
+
+**Step 2: download a model.** Pick one that fits your hardware. Models with good tool calling work best:
+
+| Your machine | Model | Download |
+|---|---|---|
+| NVIDIA GPU with 6 GB+ VRAM, Apple Silicon with 16 GB+, or 16 GB+ RAM | `qwen2.5:7b` (recommended) | 4.7 GB |
+| 8 GB RAM, no GPU | `qwen2.5:3b` (faster, less accurate) | 1.9 GB |
+| 24 GB+ VRAM | `qwen2.5:14b` or larger (most accurate) | 9 GB+ |
+
+```bash
+ollama pull qwen2.5:7b
+ollama run qwen2.5:7b "Say hi"      # quick check that the model works
+```
+
+**Step 3: install and run the app.**
+
+```bash
 git clone https://github.com/AbhijeetP15/local-ai-agent-workstation.git
 cd local-ai-agent-workstation
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate           # Windows: .venv\Scripts\activate
 pip install -e ".[ui]"
 
-python app.py              # web UI at http://localhost:7860
+python app.py                       # web UI at http://localhost:7860
 # or
-workstation chat           # terminal chat with y/n approvals
+workstation chat                    # terminal chat with y/n approvals
 ```
+
+Ollama is the default provider, so no configuration is needed for `qwen2.5:7b`. To use another model, create a
+`.env` file in the project folder:
+
+```bash
+WS_LLM_PROVIDER=ollama
+WS_MODEL=qwen2.5:3b
+WS_TIMEZONE=America/New_York        # your time zone
+```
+
+The first question takes a minute or so while Ollama loads the model into memory; after that, answers take a few
+seconds (about 4 s on an RTX 4060 laptop GPU with `qwen2.5:7b`). Small local models are good at answering questions
+about your calendar, inbox and documents, but less reliable than large cloud models at multi-step changes like
+moving or booking events. The approval gate still applies, so a wrong action never runs without your OK.
+
+**Troubleshooting:** if `ollama list` fails or the app can't reach Ollama, make sure the Ollama app is running (on
+Windows, check the system tray). If you've set `OLLAMA_MODELS` to a custom folder, that folder must exist.
 
 The first run creates `workspace/` with sample documents, notes and a **sample inbox and calendar**, so everything
 works before you connect any account. Point `WS_WORKSPACE_DIR` at your own folder to search your own documents.
