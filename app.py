@@ -340,7 +340,7 @@ def nav_html() -> str:
     return f"""
     <div class="ws-nav">
       <div class="ws-brand"><div class="ws-logo">✦</div>
-        <div><div class="ws-brand-name">Agent Workstation</div><div class="ws-brand-sub">Local-first AI agents</div></div></div>
+        <div><div class="ws-brand-name">Local AI Agent Workstation</div><div class="ws-brand-sub">Researcher · Outreach · Day planner</div></div></div>
       <div class="ws-nav-right">{mode}<span class="ws-pill">🧪 {data}</span>
         <a class="ws-pill gh" href="{REPO_URL}" target="_blank">★ GitHub</a></div>
     </div>"""
@@ -373,7 +373,7 @@ def hero_html() -> str:
 
 
 def build_ui() -> gr.Blocks:
-    with gr.Blocks(title="Agent Workstation") as demo:
+    with gr.Blocks(title="Local AI Agent Workstation") as demo:
         gr.HTML(nav_html())
         gr.HTML(hero_html())
         thread_id = gr.State(Workstation.new_thread)
