@@ -2,7 +2,8 @@
 
 workstation chat      interactive chat with y/n approval prompts
 workstation ingest    (re)index workspace/docs into ChromaDB
-workstation mcp       run the MCP server over stdio for other MCP clients
+workstation mcp           run the MCP server over stdio for other MCP clients
+workstation google-login  connect your real Gmail and Google Calendar (one time)
 workstation seed      create the sample workspace (add --reset to start over)
 """
 
@@ -66,6 +67,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("chat")
     sub.add_parser("ingest")
     sub.add_parser("mcp")
+    sub.add_parser("google-login", help="connect your real Gmail and Google Calendar (one time)")
     seed = sub.add_parser("seed")
     seed.add_argument("--reset", action="store_true")
     args = parser.parse_args(argv)
@@ -83,6 +85,11 @@ def main(argv: list[str] | None = None) -> None:
         from .mcp_server import build_server
 
         build_server(settings).run()
+    elif args.command == "google-login":
+        from .google_auth import login
+
+        path = login(settings.google_client_secrets, settings.google_token_file)
+        print(f"Signed in. Token saved to {path}. Set WS_GOOGLE_MODE=live to use your Gmail and Calendar.")
     elif args.command == "seed":
         from .workspace import seed_workspace
 

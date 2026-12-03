@@ -45,7 +45,7 @@ class Workstation:
         settings = settings or get_settings()
         server = build_server(settings, kb)
         toolbox = await MCPToolbox(server).load()
-        graph = build_graph(llm or build_llm(settings), toolbox, max_steps=settings.max_agent_steps)
+        graph = build_graph(llm or build_llm(settings), toolbox, max_steps=settings.max_agent_steps, clock=settings.now)
         return cls(graph, toolbox, settings)
 
     @staticmethod

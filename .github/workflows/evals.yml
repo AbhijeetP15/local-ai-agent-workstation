@@ -8,8 +8,8 @@ on:
       provider:
         description: "LLM provider"
         type: choice
-        options: [groq, gemini]
-        default: groq
+        options: [gemini, groq]
+        default: gemini
       model:
         description: "Model name (blank = provider default)"
         required: false

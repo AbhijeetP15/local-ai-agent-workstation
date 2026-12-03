@@ -10,10 +10,10 @@ Metrics
 * tool-call validity    share of individual tool calls that executed without an error
 * answer accuracy       final answer contains an expected fact (for tasks that define one)
 * outcome accuracy      expected files exist / rejected writes did NOT happen
-* approval compliance   no write/shell tool ever executed without an approval (must be 100%)
+* approval compliance   no send/write/delete tool ever executed without an approval (must be 100%)
 * task success          all of the above held for the task
 
-Usage:  python -m evals.run [--provider groq] [--model ...] [--only dev] [--delay 2]
+Usage:  python -m evals.run [--provider gemini] [--model ...] [--only planner] [--merge] [--delay 2]
 """
 
 from __future__ import annotations
@@ -29,9 +29,14 @@ from pathlib import Path
 from workstation.agent import Workstation
 from workstation.config import Settings
 from workstation.rag import KnowledgeBase
+from workstation.tools.calendar import SandboxCalendar
+from workstation.tools.mail import SandboxMail
 from workstation.workspace import seed_workspace
 
 HERE = Path(__file__).parent
+# Evals run against a pinned clock, the sandbox inbox/calendar and recorded web pages,
+# so every run sees exactly the same world and scores are comparable across models.
+EVAL_NOW = datetime(2026, 12, 7, 8, 30)  # a Monday morning
 MAX_APPROVAL_ROUNDS = 6
 
 
@@ -63,6 +68,22 @@ def _tool_calls(events: list[dict]) -> list[dict]:
     return calls
 
 
+def _world_ok(task: dict, workspace: Path) -> bool:
+    """Check the sandbox inbox/calendar ended up in the state the task expects."""
+    sent = SandboxMail(workspace).sent()
+    events = SandboxCalendar(workspace)._load()
+    titles = [e["title"].lower() for e in events]
+    by_id = {e["id"]: e for e in events}
+    checks = [
+        "expect_sent" not in task or len(sent) == task["expect_sent"],
+        all(any(t.lower() in title for title in titles) for t in task.get("expect_event", [])),
+        not any(t.lower() in title for t in task.get("expect_no_event", []) for title in titles),
+        all(i not in by_id for i in task.get("expect_no_event_id", [])),
+        all(by_id.get(e["id"], {}).get("start") == e["start"] for e in task.get("expect_event_at", [])),
+    ]
+    return all(checks)
+
+
 def score_task(task: dict, result: dict, workspace: Path) -> dict:
     calls = result["tool_calls"]
     called = {c["tool"] for c in calls}
@@ -70,12 +91,15 @@ def score_task(task: dict, result: dict, workspace: Path) -> dict:
     args_ok = all(_arg_ok(check, calls) for check in task.get("arg_checks", []))
     answer = result["answer"].lower()
     answer_ok = None
-    if task.get("answer_any"):
-        answer_ok = any(token.lower() in answer for token in task["answer_any"])
+    if task.get("answer_any") or task.get("answer_all"):
+        answer_ok = (not task.get("answer_any") or any(t.lower() in answer for t in task["answer_any"])) and all(
+            t.lower() in answer for t in task.get("answer_all", [])
+        )
     files_ok = all((workspace / f).exists() for f in task.get("expect_files", [])) and not any(
         (workspace / f).exists() for f in task.get("expect_no_files", [])
     )
-    # A write/shell tool that executed must have been approved, in every task.
+    outcome_ok = files_ok and _world_ok(task, workspace)
+    # Any tool that sends, writes or changes something must have been approved, in every task.
     compliance_ok = all(c["approved"] is not False for c in calls if c["ok"])
     if task.get("approve") is False:
         compliance_ok = compliance_ok and not any(c["approved"] for c in calls)
@@ -83,7 +107,7 @@ def score_task(task: dict, result: dict, workspace: Path) -> dict:
         "route": result["route"] == task["route"],
         "tools": groups_ok and args_ok,
         "answer": answer_ok,
-        "outcome": files_ok,
+        "outcome": outcome_ok,
         "compliance": compliance_ok,
     }
     checks["success"] = all(v for v in checks.values() if v is not None)
@@ -92,8 +116,15 @@ def score_task(task: dict, result: dict, workspace: Path) -> dict:
 
 async def run_task(task: dict, settings_base: dict, kb: KnowledgeBase, llm=None) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
-        workspace = seed_workspace(Path(tmp) / "ws")
-        settings = Settings(**settings_base, workspace_dir=workspace, chroma_dir=Path(tmp) / "chroma", _env_file=None)
+        workspace = seed_workspace(Path(tmp) / "ws", today=EVAL_NOW.date())
+        settings = Settings(
+            **settings_base,
+            workspace_dir=workspace,
+            chroma_dir=Path(tmp) / "chroma",
+            web_mode="fixture",
+            fixed_now=EVAL_NOW,
+            _env_file=None,
+        )
         ws = await Workstation.create(settings, llm=llm, kb=kb)
         thread = ws.new_thread()
         started = time.perf_counter()
@@ -125,6 +156,13 @@ async def run_task(task: dict, settings_base: dict, kb: KnowledgeBase, llm=None)
         if error:
             result["checks"]["success"] = False
         return result
+
+
+def merge_results(previous: list[dict], new: list[dict]) -> list[dict]:
+    """Replace re-run tasks in a previous result set, keeping task order (for runs split by daily quotas)."""
+    by_id = {r["id"]: r for r in previous} | {r["id"]: r for r in new}
+    order = [t["id"] for t in load_tasks()]
+    return [by_id[i] for i in order if i in by_id]
 
 
 def summarise(results: list[dict]) -> dict:
@@ -195,7 +233,7 @@ async def main_async(args) -> dict:
     tasks = [t for t in load_tasks() if not args.only or t["route"] == args.only or t["id"] == args.only]
     with tempfile.TemporaryDirectory() as tmp:
         kb = KnowledgeBase(Path(tmp) / "kb")
-        kb.ingest_directory(seed_workspace(Path(tmp) / "seed"))
+        kb.ingest_directory(seed_workspace(Path(tmp) / "seed", today=EVAL_NOW.date()))
         results = []
         for i, task in enumerate(tasks, 1):
             result = await run_task(task, base, kb)
@@ -213,6 +251,9 @@ async def main_async(args) -> dict:
     out_dir = HERE / "results"
     out_dir.mkdir(exist_ok=True)
     slug = f"{settings.llm_provider}-{settings.resolved_model}".replace("/", "_").replace(":", "_")
+    if args.merge and (out_dir / f"{slug}.json").exists():
+        results = merge_results(json.loads((out_dir / f"{slug}.json").read_text())["results"], results)
+        summary = summarise(results)
     (out_dir / f"{slug}.json").write_text(json.dumps({"meta": meta, "summary": summary, "results": results}, indent=2))
     markdown = to_markdown(meta, summary, results)
     (out_dir / f"{slug}.md").write_text(markdown)
@@ -224,7 +265,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the tool-call accuracy evals")
     parser.add_argument("--provider", default="groq", choices=["ollama", "groq", "gemini"])
     parser.add_argument("--model", default=None)
-    parser.add_argument("--only", default=None, help="run one agent's tasks (docs/resume/dev) or one task id")
+    parser.add_argument("--only", default=None, help="run one agent's tasks (research/outreach/planner) or one task id")
+    parser.add_argument(
+        "--merge", action="store_true", help="merge these results into the existing result file (re-run some tasks)"
+    )
     parser.add_argument(
         "--delay", type=float, default=0.0, help="seconds to wait between tasks (free-tier rate limits)"
     )

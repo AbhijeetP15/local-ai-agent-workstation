@@ -17,12 +17,12 @@ REPO_URL = "https://github.com/AbhijeetP15/local-ai-agent-workstation"
 MAX_TURNS_PER_SESSION = int(os.getenv("WS_MAX_TURNS_PER_SESSION", "40"))
 
 EXAMPLES = [
-    "What does the engineering handbook say about Friday deployments?",
-    "How fast must a lost laptop be reported, and how long does production DB access last?",
-    "Compare my resume to the job description and list the gaps.",
-    "Show the last 3 commits and what's uncommitted in the project repo.",
-    "Run the project's tests.",
-    "Save a note titled 'Coupon review' summarising the uncommitted pricing change.",
+    "What's on my calendar tomorrow?",
+    "Find a free 30-minute slot on Thursday and book 'Mock interview practice'.",
+    "Summarise my unread emails and tell me what needs a reply.",
+    "Reply to the Contoso recruiter with three times I'm free next week for the interview.",
+    "When was the Model Context Protocol announced, and by whom? Cite sources.",
+    "Research what LangGraph interrupts are and save a short report to reports/langgraph.md.",
 ]
 
 settings = get_settings()
@@ -43,6 +43,8 @@ async def get_workstation() -> Workstation:
 
 async def warm_up() -> None:
     """Load the agents, MCP server and embedding model before the first visitor asks anything."""
+    if settings.demo_mode and settings.google_mode == "sandbox":
+        seed_workspace(settings.workspace_dir, reset=True)  # fresh inbox and calendar dates on every start
     try:
         ws = await get_workstation()
         await ws.toolbox.call("search_documents", {"query": "warm up"})
@@ -58,8 +60,18 @@ def render_pending(pending: list[dict]) -> str:
             body = f"**write_file** → `{args.get('path')}`\n```\n{str(args.get('content', ''))[:1500]}\n```"
         elif action["tool"] == "add_note":
             body = f"**add_note** → *{args.get('title')}*\n\n> {str(args.get('body', ''))[:1500]}"
-        elif action["tool"] == "run_shell":
-            body = f"**run_shell**\n```bash\n{args.get('command')}\n```"
+        elif action["tool"] == "send_email":
+            body = (
+                f"**✉️ send_email**\n\n**To:** {args.get('to')}  \n**Subject:** {args.get('subject')}\n\n"
+                f"```text\n{str(args.get('body', ''))[:2000]}\n```"
+            )
+        elif action["tool"] in ("create_event", "update_event"):
+            when = f"{args.get('start', '')} → {args.get('end', '')}".strip(" →")
+            body = f"**📅 {action['tool']}** {args.get('event_id', '')}\n\n**{args.get('title', '')}**  \n{when}" + (
+                f"  \nAttendees: {args['attendees']}" if args.get("attendees") else ""
+            )
+        elif action["tool"] == "delete_event":
+            body = f"**🗑️ delete_event** `{args.get('event_id')}`"
         else:
             body = f"**{action['tool']}**\n```json\n{json.dumps(args, indent=2)[:1500]}\n```"
         parts.append(body)
@@ -170,6 +182,10 @@ footer {display: none !important;}
 
 
 def hero_html() -> str:
+    if settings.google_mode == "live":
+        mail_badge = "📬 Connected to your Gmail and Google Calendar"
+    else:
+        mail_badge = "🧪 Sandbox inbox and calendar (emails go to an outbox, never sent)"
     if settings.llm_provider == "ollama":
         privacy = '<span class="ws-badge local">🔒 100% local · Ollama · nothing leaves this machine</span>'
     else:
@@ -180,12 +196,13 @@ def hero_html() -> str:
     return f"""
     <div id="hero">
       <h1>🖥️ Local AI Agent Workstation</h1>
-      <div>A LangGraph supervisor assigns your task to specialist agents. They work through MCP tools (FastMCP),
-      search documents with ChromaDB, and <b>pause for your approval</b> before writing a file or running a command.</div>
+      <div>A LangGraph supervisor assigns your task to a <b>Researcher</b>, <b>Outreach</b> or <b>Day planner</b> agent.
+      They work through MCP tools (FastMCP) for web research, email, calendar and ChromaDB document search, and
+      <b>pause for your approval</b> before sending an email, changing your calendar or writing a file.</div>
       <div class="ws-badges">{privacy}
         <span class="ws-badge">🧠 {settings.llm_provider}:{settings.resolved_model}</span>
         <span class="ws-badge">📚 Embeddings always local (ONNX)</span>
-        <span class="ws-badge">{"🧪 Sandboxed demo" if settings.demo_mode else "💻 Local mode"}</span>
+        <span class="ws-badge">{mail_badge}</span>
         <a class="ws-badge" href="{REPO_URL}" target="_blank">⭐ Source on GitHub</a>
       </div>
     </div>"""

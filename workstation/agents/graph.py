@@ -7,7 +7,7 @@
 * ``supervisor`` classifies the request and sets ``route``.
 * Each specialist is an LLM bound to its own subset of MCP tools.
 * Read-only tool calls go straight to ``tools``. If ANY call in the batch is not
-  read-only (file write, note, shell), the graph goes to ``approval``, which
+  read-only (send email, calendar change, file write, note), the graph goes to ``approval``, which
   pauses with ``interrupt()`` until a human approves or rejects.
 * ``tools`` re-checks approval before executing (defence in depth), so a
   non-read-only tool can never run without an explicit approval for that call id.
@@ -15,7 +15,10 @@
 
 from __future__ import annotations
 
+import json
 import operator
+from collections import Counter
+from datetime import datetime
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -36,7 +39,7 @@ from pydantic import BaseModel, Field
 from ..mcp_tools import MCPToolbox
 from .prompts import ROUTE_KEYWORDS, ROUTER_PROMPT, SPECIALISTS
 
-Route = Literal["docs", "resume", "dev"]
+Route = Literal["research", "outreach", "planner"]
 REJECTED_MESSAGE = (
     "The user REJECTED this action, so it was not executed. Do not retry it. "
     "Tell the user what it would have done and ask how they want to proceed."
@@ -54,16 +57,16 @@ class AgentState(TypedDict, total=False):
 class RouteDecision(BaseModel):
     """Which specialist agent should handle the request."""
 
-    route: Route = Field(description="docs, resume or dev")
+    route: Route = Field(description="research, outreach or planner")
     reason: str = Field(description="One short sentence explaining the choice")
 
 
 def keyword_route(text: str) -> Route:
     lowered = text.lower()
-    for route in ("resume", "dev"):
+    for route in ("outreach", "planner"):
         if any(word in lowered for word in ROUTE_KEYWORDS[route]):
             return route  # type: ignore[return-value]
-    return "docs"
+    return "research"
 
 
 def _transcript(messages: list[BaseMessage], limit: int = 6) -> str:
@@ -74,6 +77,38 @@ def _transcript(messages: list[BaseMessage], limit: int = 6) -> str:
         elif isinstance(msg, AIMessage) and msg.text:
             lines.append(f"Assistant: {msg.text[:300]}")
     return "\n".join(lines)
+
+
+FINAL_STEP_NOTE = (
+    "(System: this is your last step. Do not call any more tools. Answer now using the results above, "
+    "and say plainly if anything is still unverified or unfinished.)"
+)
+
+
+# Per-request limits that stop an agent from searching in circles instead of reading what it found.
+TOOL_BUDGETS = {"web_search": 4}
+TOOL_BUDGETS_MESSAGE = {
+    "web_search": "search limit reached (4 per request). Open the most relevant result with fetch_page, "
+    "or answer with what you have and say what you could not verify."
+}
+
+
+def _call_key(name: str, args: dict) -> str:
+    return f"{name}:{json.dumps(args, sort_keys=True, default=str)}"
+
+
+def _calls_this_turn(messages: list[AnyMessage]) -> dict[str, str]:
+    """Map each read-only call made since the last user message to its result."""
+    last_human = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=0)
+    turn = messages[last_human:]
+    results = {m.tool_call_id: m.text for m in turn if isinstance(m, ToolMessage) and m.status != "error"}
+    return {
+        _call_key(tc["name"], tc["args"]): results[tc["id"]]
+        for m in turn
+        if isinstance(m, AIMessage)
+        for tc in m.tool_calls
+        if tc["id"] in results
+    }
 
 
 def specialist_context(messages: list[AnyMessage]) -> list[AnyMessage]:
@@ -90,7 +125,7 @@ def specialist_context(messages: list[AnyMessage]) -> list[AnyMessage]:
     return history[-8:] + list(messages[last_human:])
 
 
-def build_graph(llm: BaseChatModel, toolbox: MCPToolbox, max_steps: int = 8, checkpointer=None):
+def build_graph(llm: BaseChatModel, toolbox: MCPToolbox, max_steps: int = 8, checkpointer=None, clock=datetime.now):
     router = llm.with_structured_output(RouteDecision)
 
     async def supervisor(state: AgentState):
@@ -115,7 +150,16 @@ def build_graph(llm: BaseChatModel, toolbox: MCPToolbox, max_steps: int = 8, che
             if steps >= max_steps:
                 note = f"I stopped after {max_steps} steps without finishing. Try a more specific request."
                 return {"messages": [AIMessage(note)]}
-            response = await model.ainvoke([SystemMessage(spec["prompt"]), *specialist_context(state["messages"])])
+            prompt = spec["prompt"].replace("{now}", clock().strftime("%A %Y-%m-%d %H:%M"))
+            context = [SystemMessage(prompt), *specialist_context(state["messages"])]
+            last_step = steps == max_steps - 1
+            if last_step:
+                context.append(HumanMessage(FINAL_STEP_NOTE))
+            response = await model.ainvoke(context)
+            if last_step and getattr(response, "tool_calls", None):
+                # Out of steps: answer with what the agent has instead of starting more work.
+                note = f"I stopped after {max_steps} steps without finishing. Try a more specific request."
+                response = AIMessage(response.text or note)
             return {"messages": [response], "steps": steps + 1}
 
         specialist.__name__ = name
@@ -159,10 +203,18 @@ def build_graph(llm: BaseChatModel, toolbox: MCPToolbox, max_steps: int = 8, che
         allowed = set(SPECIALISTS[route]["tools"])
         approved = set(state.get("approved_ids") or [])
         results, events = [], []
+        done = _calls_this_turn(state["messages"][:-1])
+        used = Counter(key.split(":", 1)[0] for key in done)
         for tc in last.tool_calls:
             name, args = tc["name"], tc["args"]
             needs_approval = toolbox.requires_approval(name)
-            if name not in allowed:
+            key = _call_key(name, args)
+            if key in done and not needs_approval:
+                # Small models sometimes repeat a call verbatim; hand back the earlier result with a nudge.
+                text, ok = f"{done[key]}\n\n(Note: you already made this exact call; use this result.)", True
+            elif used[name] >= TOOL_BUDGETS.get(name, max_steps):
+                text, ok = f"ERROR: {TOOL_BUDGETS_MESSAGE.get(name, 'tool budget reached for this request')}", False
+            elif name not in allowed:
                 text, ok = f"ERROR: tool '{name}' is not available to the {route} agent", False
             elif needs_approval and tc["id"] not in approved:
                 text, ok = "ERROR: blocked because this action was not approved", False
@@ -170,6 +222,7 @@ def build_graph(llm: BaseChatModel, toolbox: MCPToolbox, max_steps: int = 8, che
                 text, is_error = await toolbox.call(name, args)
                 ok = not is_error
                 text = text if ok else f"ERROR: {text}"
+            used[name] += 1
             results.append(ToolMessage(text, tool_call_id=tc["id"], name=name, status="success" if ok else "error"))
             events.append(
                 {

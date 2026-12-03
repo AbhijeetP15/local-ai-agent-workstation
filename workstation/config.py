@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -30,16 +31,32 @@ class Settings(BaseSettings):
     requests_per_minute: float | None = None
 
     # --- Storage -------------------------------------------------------------
-    # Every file, Git and shell tool is confined to this directory.
+    # Every file and note tool is confined to this directory; the sandbox inbox and calendar live here too.
     workspace_dir: Path = Path("workspace")
     chroma_dir: Path = Path(".chroma")
 
+    # --- Integrations ----------------------------------------------------------
+    # web: "live" searches DuckDuckGo (free, no key); "fixture" uses recorded pages (tests, evals).
+    web_mode: Literal["live", "fixture"] = "live"
+    web_fixture: Path = Path(__file__).resolve().parent.parent / "evals" / "web_fixture.json"
+    # google: "sandbox" = sample inbox + calendar in the workspace (public demo);
+    #         "live" = your real Gmail + Google Calendar (run `workstation google-login` once).
+    google_mode: Literal["sandbox", "live"] = "sandbox"
+    google_client_secrets: Path = Path("credentials.json")
+    google_token_file: Path = Path("~/.config/local-ai-agent-workstation/google_token.json")
+    timezone: str = "UTC"
+    # Pin "now" (tests and evals) so relative dates like "tomorrow" are reproducible.
+    fixed_now: datetime | None = None
+
     # --- Safety --------------------------------------------------------------
-    # Demo mode (public web demo): shell commands are limited to an allowlist and
+    # Demo mode (public web demo): the sandbox is reset on start and
     # file writes are size-capped. Approval is required in every mode.
     demo_mode: bool = False
     max_agent_steps: int = 8
     max_write_bytes: int = 50_000
+
+    def now(self) -> datetime:
+        return self.fixed_now or datetime.now()
 
     @property
     def resolved_rpm(self) -> float:

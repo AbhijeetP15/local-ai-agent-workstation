@@ -12,15 +12,16 @@ import time
 from copy import deepcopy
 
 AGENTS: dict[str, dict[str, str]] = {
-    "docs": {"icon": "📚", "name": "Document Q&A", "color": "#38bdf8", "role": "Answers from the knowledge base"},
-    "resume": {"icon": "📝", "name": "Resume Tailoring", "color": "#c084fc", "role": "Matches resumes to jobs"},
-    "dev": {"icon": "🛠️", "name": "Developer", "color": "#34d399", "role": "Code, Git, tests, files"},
+    "research": {"icon": "🔎", "name": "Researcher", "color": "#38bdf8", "role": "Searches the web, cites sources"},
+    "outreach": {"icon": "✉️", "name": "Outreach", "color": "#c084fc", "role": "Reads and sends email"},
+    "planner": {"icon": "📅", "name": "Day planner", "color": "#34d399", "role": "Manages your calendar"},
 }
 MCP_TOOLS = [
-    "search_documents", "search_files", "list_files", "read_file", "write_file", "git_status",
-    "git_log", "git_diff", "list_notes", "search_notes", "add_note", "run_shell",
+    "web_search", "fetch_page", "search_emails", "read_email", "send_email", "list_events",
+    "find_free_slots", "create_event", "update_event", "delete_event", "search_documents",
+    "list_files", "read_file", "write_file", "add_note",
 ]  # fmt: skip
-GATED_TOOLS = {"write_file", "add_note", "run_shell"}
+GATED_TOOLS = {"send_email", "create_event", "update_event", "delete_event", "write_file", "add_note"}
 
 STATUS_LABEL = {
     "idle": "Idle",
@@ -40,7 +41,7 @@ def new_board() -> dict:
         "route": None,
         "agents": {key: {"status": "idle", "detail": a["role"], "tools": [], "done": 0} for key, a in AGENTS.items()},
         "approval": "idle",
-        "approval_detail": "Write and shell tools pause here for you",
+        "approval_detail": "Sending, calendar changes and file writes pause here for you",
         "hot_tools": [],
         "log": [],
     }
@@ -54,7 +55,7 @@ def _log(board: dict, icon: str, text: str) -> None:
 def start_turn(board: dict, message: str) -> dict:
     board = deepcopy(board)
     board.update(task=message, supervisor="routing", reason="", route=None, approval="idle", hot_tools=[])
-    board["approval_detail"] = "Write and shell tools pause here for you"
+    board["approval_detail"] = "Sending, calendar changes and file writes pause here for you"
     for key, agent in board["agents"].items():
         agent.update(status="idle", detail=AGENTS[key]["role"], tools=[])
     _log(board, "📨", f"New task: {message[:120]}")
@@ -142,7 +143,7 @@ def render_board(board: dict) -> str:
     reason = f'<div class="wsb-reason">{_esc(board["reason"])}</div>' if board["reason"] else ""
 
     # Connector lines from the supervisor to each agent card.
-    xs = {"docs": 16.7, "resume": 50, "dev": 83.3}
+    xs = {"research": 16.7, "outreach": 50, "planner": 83.3}
     lines = []
     for key, x in xs.items():
         active = key == route and sup_state != "idle"

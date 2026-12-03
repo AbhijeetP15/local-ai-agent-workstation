@@ -1,7 +1,7 @@
 # Standup
 
-_2026-10-12_
+_2026-11-30_
 
-- Finished bulk discount pricing.
-- Next: coupon codes, then move discount tiers into config.
+- Shipped the eval harness for the agent workstation.
+- Next: follow up with the Contoso recruiter, review Priya's Q4 planning doc.
 - Blocker: none.

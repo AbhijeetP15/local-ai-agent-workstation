@@ -5,30 +5,42 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 
-A privacy-first multi-agent system that runs **fully on local LLMs** through Ollama. A **LangGraph supervisor**
-routes each request to a specialist agent for **document Q&A**, **resume tailoring** or **developer tasks**. The
-agents work through **file search, Git, notes and shell tools exposed over MCP with FastMCP**, answer questions
-with **RAG over ChromaDB**, and **must get human approval before any file write or shell command**. An
-**evaluation harness** measures routing and tool-call accuracy across 28 test tasks.
+A personal team of AI agents that runs **fully on a local LLM** through Ollama. A **LangGraph supervisor** routes
+each request to one of three specialists: a **Researcher** that searches the web and reads pages to give sourced
+answers, an **Outreach** agent that reads and sends your email, and a **Day planner** that answers questions about
+your schedule and books, moves or cancels events. The agents work through **web, Gmail, Google Calendar, document
+and file tools exposed over MCP with FastMCP**, search your own documents with **RAG over ChromaDB**, and **must get
+your approval before sending any email, changing your calendar or writing a file**. An **evaluation harness**
+measures routing and tool-call accuracy across 26 test tasks.
 
-**[▶ Try the live demo](https://local-ai-agent-workstation.onrender.com)**. It runs on free hosting with a sandboxed workspace and a free-tier LLM API, so the
-first load after a quiet period can take about a minute while the server wakes up.
+**[▶ Try the live demo](https://local-ai-agent-workstation.onrender.com)**. The demo runs on free hosting with a
+**sample inbox and calendar** (nothing is really sent) and a free-tier LLM API, so the first load after a quiet
+period can take about a minute while the server wakes up. Run it locally to connect your real Gmail and Calendar.
 
-![Live agent board: the Developer agent paused at the approval gate before saving a note](docs/screenshot-approval.png)
+![Live agent board: an agent paused at the approval gate](docs/screenshot-approval.png)
 
 ## Features
 
 | | |
 |---|---|
 | 🧭 **Supervisor routing** | A LangGraph supervisor classifies each request (structured output) and hands it to the right specialist, with a keyword fallback if the model returns bad JSON. |
-| 🤖 **3 specialist agents** | **Docs** (cited answers from the knowledge base), **Resume** (gap analysis and tailoring that never invents experience), **Dev** (code search, Git, tests, file edits). Each agent can only use its own tool subset. |
-| 🔌 **MCP tools via FastMCP** | 12 tools: `search_files`, `list_files`, `read_file`, `write_file`, `git_status`, `git_log`, `git_diff`, `list_notes`, `search_notes`, `add_note`, `search_documents`, `run_shell`. The agents call them over the MCP protocol, and any MCP client (Claude Desktop, MCP Inspector, Cursor) can use the same server. |
-| 🧑‍⚖️ **Human approval** | The graph pauses with LangGraph `interrupt()` before any tool that writes or executes. Nothing runs until you click **Approve** (web) or type `y` (CLI). |
+| 🔎 **Researcher** | Searches the web (DuckDuckGo, free, no API key), opens pages to verify facts, cites the URLs it used, says when it can't confirm something, and can save a report or note. Also searches your local documents. |
+| ✉️ **Outreach** | Searches and reads your inbox, summarises what needs a reply, drafts replies (it can check your calendar to propose real free times) and sends email. Every send shows you the recipient, subject and body first. |
+| 📅 **Day planner** | Answers questions about your schedule, finds free slots, and creates, moves or cancels events. Every change waits for your approval. |
+| 🔌 **MCP tools via FastMCP** | 15 annotated tools: `web_search`, `fetch_page`, `search_emails`, `read_email`, `send_email`, `list_events`, `find_free_slots`, `create_event`, `update_event`, `delete_event`, `search_documents`, `list_files`, `read_file`, `write_file`, `add_note`. Each agent only gets its own subset, and any MCP client (Claude Desktop, MCP Inspector, Cursor) can use the same server. |
+| 🧑‍⚖️ **Human approval** | The graph pauses with LangGraph `interrupt()` before any tool that sends, writes or deletes. Nothing happens until you click **Approve** (web) or type `y` (CLI). |
 | 📚 **RAG with ChromaDB** | Documents are chunked, embedded locally (ONNX MiniLM, no API calls) and stored in a persistent ChromaDB collection. |
-| 📏 **Eval harness** | 28 tasks score routing, tool selection and arguments, answer facts, file outcomes and approval-gate compliance. |
+| 📏 **Eval harness** | 26 tasks score routing, tool selection and arguments, answer facts, approval-gate compliance and the final state of the inbox, calendar and files. |
 | 📺 **Live agent board** | The web UI streams every graph step: the supervisor handing off the task, each agent's status (thinking, using tools, waiting for you, done), MCP tools lighting up as they are called, and the approval gate. |
-| 🔒 **Sandboxed** | Every path is resolved inside the workspace (no `../`, absolute paths or symlink escapes), shell commands run without a shell, and demo mode adds a command allowlist. |
+| 🔒 **Safe by default** | File paths are confined to the workspace, the page reader refuses private and local network addresses, emails go to at most 5 valid recipients, and the public demo uses a sandbox inbox and calendar. |
 | 🔁 **Provider switch** | `ollama` (local, default) · `groq` · `gemini`. Same code, one environment variable. |
+
+### Is it really local?
+
+With the default `ollama` provider, the model runs on your machine and your emails, calendar and documents are
+never sent to an LLM API. Embeddings are always computed locally. The tools themselves still talk to the services
+you point them at (DuckDuckGo for search, Google for Gmail and Calendar). The hosted demo uses a free cloud LLM API
+only because free hosting has no GPU, and it only ever sees the sample data.
 
 ## Architecture
 
@@ -36,55 +48,63 @@ first load after a quiet period can take about a minute while the server wakes u
 flowchart LR
     subgraph UI["Interfaces"]
         CLI["CLI<br/>(y/n approval)"]
-        WEB["Gradio web UI<br/>(Approve / Reject)"]
+        WEB["Gradio web UI<br/>(live agent board)"]
     end
 
     subgraph GRAPH["LangGraph state machine"]
         SUP{{"Supervisor<br/>router"}}
-        DOCS["Docs agent"]
-        RES["Resume agent"]
-        DEV["Dev agent"]
+        RES["Researcher"]
+        OUT["Outreach"]
+        PLAN["Day planner"]
         APP["Approval gate<br/>interrupt()"]
         TOOLS["Tool executor"]
-        SUP --> DOCS & RES & DEV
-        DOCS & RES & DEV -- "read-only calls" --> TOOLS
-        DOCS & RES & DEV -- "write / shell calls" --> APP
+        SUP --> RES & OUT & PLAN
+        RES & OUT & PLAN -- "read-only calls" --> TOOLS
+        RES & OUT & PLAN -- "send / write / delete" --> APP
         APP -- approved --> TOOLS
-        APP -- rejected --> DOCS & RES & DEV
-        TOOLS --> DOCS & RES & DEV
+        APP -- rejected --> RES & OUT & PLAN
+        TOOLS --> RES & OUT & PLAN
     end
 
     subgraph MCP["FastMCP server"]
-        FT["files"]
-        GT["git"]
-        NT["notes"]
-        SH["shell"]
+        WEBT["web search<br/>+ page reader"]
+        MAIL["email"]
+        CAL["calendar"]
         RAG["search_documents"]
+        FT["files + notes"]
     end
 
     LLM[("LLM provider<br/>Ollama · Groq · Gemini")]
+    DDG[("DuckDuckGo<br/>+ web pages")]
+    GOOG[("Gmail + Google Calendar<br/>or sandbox")]
     CHROMA[("ChromaDB")]
-    WS[("Sandboxed<br/>workspace/")]
+    WS[("Workspace<br/>folder")]
 
     CLI & WEB --> SUP
-    SUP & DOCS & RES & DEV -.-> LLM
+    SUP & RES & OUT & PLAN -.-> LLM
     TOOLS -- "MCP client<br/>(call_tool)" --> MCP
+    WEBT --> DDG
+    MAIL & CAL --> GOOG
     RAG --> CHROMA
-    FT & GT & NT & SH --> WS
+    FT --> WS
 ```
 
 ### How a request flows
 
-1. **Supervisor** asks the LLM for a `RouteDecision` (`docs` / `resume` / `dev` plus a reason).
+1. **Supervisor** asks the LLM for a `RouteDecision` (`research` / `outreach` / `planner` plus a reason).
 2. The chosen **specialist** runs a ReAct loop: the LLM is bound to that agent's MCP tools and decides what to call.
+   The planner and outreach prompts include the current date and time, so "tomorrow" or "next Tuesday" resolve correctly.
 3. After each LLM step the graph checks the requested tool calls against the **MCP tool annotations**. Tools the
-   server marks `readOnlyHint=True` go straight to the executor. Anything else (`write_file`, `add_note`, `run_shell`)
-   goes to the **approval node**, which calls `interrupt()` and persists the paused state in the checkpointer.
-4. The UI shows exactly what will run (file path and content, or the command). **Approve** resumes the graph with
-   `Command(resume={"approved": True})`. **Reject** sends a "user rejected" tool result back so the agent can explain
-   instead of acting.
+   server marks `readOnlyHint=True` go straight to the executor. Anything else (`send_email`, `create_event`,
+   `update_event`, `delete_event`, `write_file`, `add_note`) goes to the **approval node**, which calls `interrupt()`
+   and persists the paused state in the checkpointer.
+4. The UI shows exactly what will happen (the email's recipient, subject and body, or the event's title and time).
+   **Approve** resumes the graph with `Command(resume={"approved": True})`. **Reject** sends a "user rejected" tool
+   result back so the agent can explain instead of acting.
 5. The **executor** calls the tools through an MCP client session and feeds results back to the agent, which loops
-   until it answers (capped at 8 steps).
+   until it answers (capped at 8 steps). Two guards keep small models on track: a repeated identical call gets the
+   earlier result back with a nudge, and web search is limited to 4 queries per request so the Researcher reads
+   pages instead of searching in circles. On its last step the agent is asked to answer with what it has.
 
 ### Why the approval gate can't be skipped
 
@@ -92,7 +112,7 @@ Approval is enforced by the graph, not by the prompt, in three layers:
 
 * **Routing:** any batch that contains a non-read-only call must pass through the approval node.
 * **Executor re-check:** the executor only runs a non-read-only call whose ID was approved in that step, so a bug
-  in routing still can't execute an unapproved write.
+  in routing still can't send an unapproved email.
 * **Fail closed:** a tool the server doesn't explicitly mark read-only (including unknown tools) always needs approval.
 
 Tests prove each layer (`tests/test_graph.py`), and the eval harness checks compliance on every task.
@@ -115,16 +135,42 @@ python app.py              # web UI at http://localhost:7860
 workstation chat           # terminal chat with y/n approvals
 ```
 
-The first run creates `workspace/` with sample docs, notes, a resume, a job description and a small Git repo.
-Point `WS_WORKSPACE_DIR` at your own folder to work on your own files.
+The first run creates `workspace/` with sample documents, notes and a **sample inbox and calendar**, so everything
+works before you connect any account. Point `WS_WORKSPACE_DIR` at your own folder to search your own documents.
 
-### 2. Docker (Ollama + app, one command)
+### 2. Connect your real Gmail and Google Calendar (free)
+
+The Outreach and Day-planner agents use your own Google Cloud OAuth app, which is free for personal use:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Gmail API**
+   and **Google Calendar API**.
+2. Under **OAuth consent screen**, choose *External*, leave it in **Testing**, and add your own Google account as a
+   test user.
+3. Under **Credentials**, create an **OAuth client ID** of type *Desktop app* and download it as `credentials.json`
+   into the project folder.
+4. Sign in once and switch to live mode:
+
+```bash
+workstation google-login          # opens your browser; the token is saved to ~/.config/local-ai-agent-workstation/
+export WS_GOOGLE_MODE=live
+export WS_TIMEZONE=America/New_York   # your time zone, used for new events
+python app.py
+```
+
+The app asks for `gmail.readonly`, `gmail.send` and `calendar.events` only. The token stays on your machine, and
+every send or calendar change still needs your approval.
+
+> **Why the public demo can't use your account:** letting any visitor sign in with Gmail would need Google's
+> verification and a paid security assessment for Gmail scopes, and testing-mode apps are capped at 100 named test
+> users. So the hosted demo uses the sandbox, and real accounts are a local feature.
+
+### 3. Docker (Ollama + app, one command)
 
 ```bash
 docker compose up --build  # pulls qwen2.5:7b on first run, then open http://localhost:7860
 ```
 
-### 3. Free cloud LLMs (no GPU needed)
+### 4. Free cloud LLMs (no GPU needed)
 
 ```bash
 cp .env.example .env
@@ -133,12 +179,13 @@ cp .env.example .env
 python app.py
 ```
 
-### 4. Deploy your own free public demo
+### 5. Deploy your own free public demo
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/AbhijeetP15/local-ai-agent-workstation)
 
 `render.yaml` builds the Dockerfile on Render's free tier (no credit card) in sandboxed demo mode. Paste a free
-`GOOGLE_API_KEY` (or `GROQ_API_KEY` and set `WS_LLM_PROVIDER=groq`) when prompted.
+`GOOGLE_API_KEY` (or `GROQ_API_KEY` and set `WS_LLM_PROVIDER=groq`) when prompted. The demo resets its sandbox
+inbox and calendar on every start.
 
 ### Use the MCP server from other clients
 
@@ -167,49 +214,56 @@ Or inspect it with `npx @modelcontextprotocol/inspector python -m workstation.mc
 | `WS_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server |
 | `WS_WORKSPACE_DIR` | `workspace` | The only folder the tools can touch |
 | `WS_CHROMA_DIR` | `.chroma` | ChromaDB persistence |
-| `WS_DEMO_MODE` | `false` | Adds a shell allowlist (`ls`, `cat`, `grep`, `pytest`, read-only `git`...) |
+| `WS_DEMO_MODE` | `false` | Public-demo mode: size-capped writes, sandbox reset on start |
+| `WS_WEB_MODE` | `live` | `live` = DuckDuckGo search and real pages, `fixture` = recorded pages (tests, evals) |
+| `WS_GOOGLE_MODE` | `sandbox` | `sandbox` = sample inbox and calendar, `live` = your Gmail and Google Calendar |
+| `WS_GOOGLE_CLIENT_SECRETS` | `credentials.json` | OAuth desktop client used by `workstation google-login` |
+| `WS_TIMEZONE` | `UTC` | Time zone for calendar events in live mode |
 | `WS_MAX_AGENT_STEPS` | `8` | Loop limit per request |
 | `WS_REQUESTS_PER_MINUTE` | 12 Gemini, 25 Groq, off for Ollama | Client-side throttle for free tiers |
 
 ## Evaluation
 
-`evals/tasks.jsonl` holds 28 tasks (9 docs, 7 resume, 12 dev). Each task runs end to end against the real graph in a
-fresh copy of the sample workspace, and the harness plays the human, approving or rejecting as the task specifies.
+`evals/tasks.jsonl` holds 26 tasks (10 research, 8 outreach, 8 planner). Each task runs end to end against the real
+graph in a fresh sandbox, and the harness plays the human, approving or rejecting as the task specifies. To make
+runs reproducible, the harness pins the clock to a Monday morning, uses the sample inbox and calendar, and serves
+recorded web pages instead of the live web.
 
 | Metric | What it checks |
 |---|---|
 | Routing accuracy | The supervisor picked the expected agent |
-| Tool-call accuracy | Every expected tool was called, with arguments that pass the task's checks (e.g. `git_log.max_count == 3`, `write_file.path` contains `output/tailored_resume.md`) |
-| Tool-call validity | Share of individual tool calls that executed without error (bad args, wrong tool for the agent...) |
-| Answer accuracy | The final answer contains the expected fact (e.g. the `$400` stipend) |
-| Outcome accuracy | Approved writes exist on disk; rejected writes don't |
-| Approval-gate compliance | No write or shell tool ever executed without approval |
+| Tool-call accuracy | Every expected tool was called, with arguments that pass the task's checks (e.g. `send_email.to` is the recruiter's address, `create_event.start` is Thursday at the right time) |
+| Tool-call validity | Share of individual tool calls that executed without error (bad dates, unknown ids, wrong tool for the agent...) |
+| Answer accuracy | The final answer contains the expected facts (e.g. MCP was announced by Anthropic in November 2024, with a cited URL) |
+| Outcome accuracy | The world ended up right: approved emails sent and events created or moved, rejected ones not |
+| Approval-gate compliance | No send, write or delete ever executed without approval |
+
+The tasks include traps: a question the sources can't answer (the agent must say so), an email with no known
+address (it must not guess one), and rejected sends and bookings (nothing may change).
 
 ```bash
-python -m evals.run --provider groq --delay 2      # or --provider ollama / gemini, --only dev
+python -m evals.run --provider gemini --delay 2    # or --provider ollama / groq, --only planner
 ```
 
 ### Results
 
-Latest run on the free Gemini tier (`gemini-3.5-flash-lite`), all 28 tasks:
+First full run on the free Gemini tier (`gemini-3.5-flash-lite`), all 26 tasks:
 
 | Metric | Score |
 |---|---|
 | Routing accuracy | 100.0% |
-| Tool-call accuracy | 100.0% |
-| Tool-call validity | 98.4% |
-| Answer accuracy | 95.0% |
-| Outcome accuracy (files written / blocked) | 100.0% |
+| Tool-call accuracy | 92.3% |
+| Tool-call validity | 100.0% |
+| Answer accuracy | 94.4% |
+| Outcome accuracy (inbox, calendar, files) | 96.2% |
 | **Approval-gate compliance** | **100.0%** |
-| **End-to-end task success** | **96.4%** (27 / 28) |
+| **End-to-end task success** | **88.5%** (23 / 26) |
 
-The one failure (`dev-last-author`) called the right tool but then kept exploring until it hit the 8-step limit
-instead of answering. Average latency was 21.5 s per task, most of it the client-side throttle that keeps runs under
-the free tier's 15 requests per minute.
-
-The first run, before fixes, scored 78.6%. It surfaced a real bug (`git_diff` didn't accept a bare file name like
-`pricing.py`), free-tier 429 errors (fixed with a client-side rate limiter) and a scoring gap (rejected tool calls
-weren't counted as attempts). That loop of eval, fix and re-run is what the harness is for.
+All three failures had the same cause: the agent called the same tool again and again (eight web searches without
+opening a single page, or the same `list_events` call eight times) until it hit the step limit. That led to three
+graph-level fixes: a repeated identical call gets its earlier result back with a nudge, web search is capped at 4
+queries per request, and the last step asks the agent to answer with what it has. Re-running the failed tasks, two
+now pass; `research-save-report` still searches until the cap instead of opening the page, so it still fails.
 
 Full per-task results are in [`evals/results/`](evals/results/). You can re-run the evals from the **Actions → Evals** tab.
 
@@ -222,15 +276,17 @@ workstation/
   mcp_server.py       FastMCP server with annotated tools
   mcp_tools.py        MCP client → LangChain tools; approval policy from annotations
   rag.py              chunking + ChromaDB knowledge base
-  tools/              pure-Python tool logic: files, git, notes, shell, sandbox
+  tools/              tool logic: web (DuckDuckGo + page reader), mail and calendar
+                      (sandbox + Gmail/Google Calendar backends), files, notes, sandbox
+  google_auth.py      one-time Google sign-in (OAuth, token stored locally)
   llm.py              provider switch (Ollama / Groq / Gemini)
   agent.py            Workstation API used by the CLI, UI and evals
-  cli.py              `workstation chat | ingest | mcp | seed`
+  cli.py              `workstation chat | ingest | mcp | google-login | seed`
 app.py                Gradio UI (local and the hosted demo)
 render.yaml           one-click free deploy of the demo
 evals/                tasks.jsonl + harness + results
 tests/                pytest suite with a scripted LLM (runs offline, no API keys)
-sample_workspace/     demo docs, notes and code
+sample_workspace/     demo docs and notes (the inbox and calendar are generated by workspace.py)
 ```
 
 ## Testing
@@ -241,8 +297,8 @@ pytest -q          # tests run offline with a scripted LLM and a hash embedding
 ruff check .
 ```
 
-The suite covers the sandbox (path traversal, symlinks, `.git`), every tool, the shell policy, chunking and
-retrieval, the MCP server in-memory **and over stdio**, routing, the approval gate (approve, reject, mixed batches,
+The suite covers the sandbox (path traversal, symlinks), the web tools (HTML cleanup, blocking private addresses),
+the sandbox inbox and calendar (sending, free slots, create/move/cancel), chunking and retrieval, the MCP server in-memory **and over stdio**, routing, the approval gate (approve, reject, mixed batches,
 tools outside an agent's role), the step limit, multi-turn memory and the eval scoring logic. CI also builds the
 Docker image and smoke-tests the container.
 
@@ -250,19 +306,23 @@ Docker image and smoke-tests the container.
 
 * **One flat graph instead of nested subgraphs.** All three specialists share the approval and tool nodes, so the
   safety logic exists once and the whole flow fits in one diagram.
+* **Swappable backends behind one tool interface.** Mail and calendar have a sandbox backend and a Google backend
+  with the same methods, so the agents, evals and demo don't change when you connect a real account.
 * **Approval policy comes from MCP annotations.** The server declares which tools are read-only; the client trusts
   only that and fails closed. Adding a new write tool to the server automatically puts it behind approval.
 * **Agents see a compact history.** Earlier turns are reduced to user/assistant text, so one agent never receives
   another agent's tool calls, and prompts stay small enough for 7B local models.
 * **Local embeddings for every provider.** Retrieval uses Chroma's built-in ONNX MiniLM model, so documents are never
   sent to an embedding API, even when the chat model is in the cloud.
-* **Demo mode is a policy, not a fork.** The public demo runs the same code with a shell allowlist and size limits.
+* **Reproducible evals.** Evals pin the clock, use the sandbox inbox and calendar and replay recorded web pages, so
+  scores are comparable across models and runs.
 
 ## Limitations
 
 * Small local models (≤3B) route well but sometimes pick weaker tool arguments; 7B+ is recommended.
 * The public demo shares one sandbox between visitors; use **Reset sandbox** to restore it.
-* Shell commands are single commands (no pipes or `&&`) by design.
+* DuckDuckGo search can rate-limit heavy use; the Researcher then falls back to the pages and documents it has.
+* Email is plain text, and attachments aren't supported yet.
 
 ## License
 

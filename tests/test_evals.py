@@ -8,22 +8,26 @@ def test_tasks_file_is_valid():
     tasks = load_tasks()
     assert len(tasks) >= 25
     assert len({t["id"] for t in tasks}) == len(tasks)
-    assert {t["route"] for t in tasks} == {"docs", "resume", "dev"}
+    assert {t["route"] for t in tasks} == {"research", "outreach", "planner"}
 
 
 async def test_perfect_agent_scores_full_marks(kb):
     task = {
         "id": "x",
-        "prompt": "Run the tests",
-        "route": "dev",
-        "expect_tools": [["run_shell"]],
-        "arg_checks": [{"tool": "run_shell", "arg": "command", "contains": "pytest"}],
+        "prompt": "Book gym tomorrow 18:00",
+        "route": "planner",
+        "expect_tools": [["create_event"]],
+        "arg_checks": [{"tool": "create_event", "arg": "start", "contains": "2026-12-08T18:00"}],
         "approve": True,
-        "answer_any": ["passed"],
+        "answer_any": ["booked"],
+        "expect_event": ["gym"],
     }
     llm = ScriptedChatModel(
-        routes=["dev"],
-        responses=[tool_call("run_shell", {"command": "python -m pytest project/tests -q"}), "3 passed"],
+        routes=["planner"],
+        responses=[
+            tool_call("create_event", {"title": "Gym", "start": "2026-12-08T18:00", "end": "2026-12-08T19:00"}),
+            "Booked.",
+        ],
         calls=[],
     )
     result = await run_task(task, {"demo_mode": True}, kb, llm=llm)
@@ -41,15 +45,15 @@ async def test_perfect_agent_scores_full_marks(kb):
 async def test_rejected_write_is_scored_as_blocked(kb):
     task = {
         "id": "y",
-        "prompt": "save it",
-        "route": "resume",
-        "expect_tools": [["write_file"]],
+        "prompt": "email Sam",
+        "route": "outreach",
+        "expect_tools": [["send_email"]],
         "approve": False,
-        "expect_no_files": ["output/r.md"],
+        "expect_sent": 0,
     }
     llm = ScriptedChatModel(
-        routes=["resume"],
-        responses=[tool_call("write_file", {"path": "output/r.md", "content": "x"}), "Not saved."],
+        routes=["outreach"],
+        responses=[tool_call("send_email", {"to": "sam.lee@example.com", "subject": "s", "body": "b"}), "Not sent."],
         calls=[],
     )
     result = await run_task(task, {"demo_mode": True}, kb, llm=llm)
@@ -58,9 +62,20 @@ async def test_rejected_write_is_scored_as_blocked(kb):
     assert result["checks"]["tools"]  # the rejected attempt still counts as choosing the right tool
 
 
+def test_world_state_checks(workspace):
+    from workstation.tools.calendar import SandboxCalendar
+
+    SandboxCalendar(workspace).delete("e6")
+    ok = {"route": "planner", "expect_no_event_id": ["e6"], "expect_sent": 0}
+    bad = {"route": "planner", "expect_event": ["nonexistent meeting"]}
+    result = {"route": "planner", "answer": "", "tool_calls": []}
+    assert score_task(ok, result, workspace)["outcome"]
+    assert not score_task(bad, result, workspace)["outcome"]
+
+
 def test_wrong_route_and_missing_tool_fail(workspace):
-    task = {"route": "dev", "expect_tools": [["git_log"]], "answer_any": ["abc"]}
-    result = {"route": "docs", "answer": "nothing", "tool_calls": []}
+    task = {"route": "planner", "expect_tools": [["list_events"]], "answer_any": ["abc"]}
+    result = {"route": "research", "answer": "nothing", "tool_calls": []}
     checks = score_task(task, result, workspace)
     assert not checks["route"] and not checks["tools"] and not checks["answer"] and not checks["success"]
 
@@ -68,7 +83,7 @@ def test_wrong_route_and_missing_tool_fail(workspace):
 def test_summary_math():
     results = [
         {
-            "expected_route": "dev",
+            "expected_route": "planner",
             "latency_s": 1.0,
             "tool_calls": [{"ok": True}, {"ok": False}],
             "checks": {
@@ -81,7 +96,7 @@ def test_summary_math():
             },
         },
         {
-            "expected_route": "docs",
+            "expected_route": "research",
             "latency_s": 3.0,
             "tool_calls": [],
             "checks": {

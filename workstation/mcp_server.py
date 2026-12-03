@@ -1,9 +1,9 @@
 """The workstation's MCP server, built with FastMCP.
 
-It exposes file search, Git, notes, document search (RAG) and a guarded shell as
-MCP tools. Each tool is annotated: read-only tools carry ``readOnlyHint=True``;
-anything that writes or executes does not, and the agent graph uses that
-annotation to decide which calls need human approval.
+It exposes web research, email, calendar, local documents (RAG), files and notes as MCP tools.
+Each tool is annotated: read-only tools carry ``readOnlyHint=True``; anything that sends,
+writes or changes something does not, and the agent graph uses that annotation to decide
+which calls need human approval.
 
 The same server is used two ways:
 
@@ -15,6 +15,7 @@ The same server is used two ways:
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from functools import cached_property
 from pathlib import Path
 
@@ -24,24 +25,26 @@ from mcp.types import ToolAnnotations
 
 from .config import Settings, get_settings
 from .rag import KnowledgeBase
-from .tools import files, git_tools, notes, shell
+from .tools import calendar as cal
+from .tools import files, mail, notes, web
 from .tools.sandbox import SandboxError
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False)
+READ_WEB = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)
 WRITES = ToolAnnotations(read_only_hint=False, destructive_hint=False)
-EXECUTES = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True)
+SENDS = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True)
+DELETES = ToolAnnotations(read_only_hint=False, destructive_hint=True)
 
 EXPECTED_ERRORS = (
     SandboxError,
     FileNotFoundError,
-    ValueError,
-    git_tools.GitError,
-    shell.ShellPolicyError,
+    ValueError,  # includes MailError and CalendarError
+    web.WebError,
 )
 
 
 class _Context:
-    """Lazily creates the knowledge base so the server starts fast."""
+    """Creates the knowledge base and service backends lazily so the server starts fast."""
 
     def __init__(self, settings: Settings, kb: KnowledgeBase | None):
         self.settings = settings
@@ -58,6 +61,30 @@ class _Context:
             kb.ingest_directory(self.root)
         return kb
 
+    @cached_property
+    def web(self) -> web.WebBackend:
+        if self.settings.web_mode == "fixture":
+            return web.FixtureWeb(self.settings.web_fixture)
+        return web.LiveWeb()
+
+    @cached_property
+    def _google_creds(self):
+        from .google_auth import load_credentials
+
+        return load_credentials(self.settings.google_token_file)
+
+    @cached_property
+    def mail(self) -> mail.MailBackend:
+        if self.settings.google_mode == "live":
+            return mail.GmailMail(self._google_creds)
+        return mail.SandboxMail(self.root)
+
+    @cached_property
+    def calendar(self) -> cal.CalendarBackend:
+        if self.settings.google_mode == "live":
+            return cal.GoogleCalendar(self._google_creds, self.settings.timezone)
+        return cal.SandboxCalendar(self.root)
+
 
 def _dump(value) -> str:
     return value if isinstance(value, str) else json.dumps(value, indent=2)
@@ -67,7 +94,7 @@ def build_server(settings: Settings | None = None, kb: KnowledgeBase | None = No
     ctx = _Context(settings or get_settings(), kb)
     mcp = FastMCP(
         "local-ai-agent-workstation",
-        instructions="File search, Git, notes and document Q&A tools for a sandboxed workspace.",
+        instructions="Web research, email, calendar, document search, files and notes for one user.",
     )
 
     def guarded(fn, *args, **kwargs) -> str:
@@ -76,12 +103,86 @@ def build_server(settings: Settings | None = None, kb: KnowledgeBase | None = No
         except EXPECTED_ERRORS as exc:
             raise ToolError(str(exc)) from exc
 
-    # ----- files -------------------------------------------------------------
-    @mcp.tool(annotations=READ_ONLY, tags={"files"})
-    def search_files(query: str, pattern: str = "*") -> str:
-        """Search workspace file names and contents for a text query. Optional glob `pattern` such as '*.py'."""
-        return guarded(files.search_files, ctx.root, query, pattern)
+    # ----- web research --------------------------------------------------------
+    @mcp.tool(annotations=READ_WEB, tags={"web"})
+    def web_search(query: str, max_results: int = 5) -> str:
+        """Search the web (DuckDuckGo). Returns titles, URLs and snippets. Open pages with fetch_page."""
+        return guarded(lambda: ctx.web.search(query, max(1, min(int(max_results), 8))))
 
+    @mcp.tool(annotations=READ_WEB, tags={"web"})
+    def fetch_page(url: str) -> str:
+        """Download a web page and return its readable text, to verify facts and cite it."""
+        return guarded(lambda: ctx.web.fetch(url))
+
+    # ----- email ---------------------------------------------------------------
+    @mcp.tool(annotations=READ_ONLY, tags={"mail"})
+    def search_emails(query: str = "", max_results: int = 10) -> str:
+        """Search the inbox (empty query = latest). Returns id, sender, subject, date and a snippet."""
+        return guarded(lambda: ctx.mail.search(query, max(1, min(int(max_results), 25))))
+
+    @mcp.tool(annotations=READ_ONLY, tags={"mail"})
+    def read_email(message_id: str) -> str:
+        """Read one email in full by its id (from search_emails)."""
+        return guarded(lambda: ctx.mail.read(message_id))
+
+    @mcp.tool(annotations=SENDS, tags={"mail"})
+    def send_email(to: str, subject: str, body: str) -> str:
+        """Send an email. `to` is one address or a comma-separated list. Requires human approval."""
+        return guarded(lambda: ctx.mail.send(to, subject, body))
+
+    # ----- calendar ------------------------------------------------------------
+    @mcp.tool(annotations=READ_ONLY, tags={"calendar"})
+    def list_events(start_date: str = "", end_date: str = "") -> str:
+        """List calendar events between two dates (YYYY-MM-DD, inclusive). Defaults to the next 7 days."""
+
+        def run():
+            start = cal.parse_day(start_date) if start_date else ctx.settings.now().date()
+            end = cal.parse_day(end_date) if end_date else start + timedelta(days=6)
+            if end < start or (end - start).days > 62:
+                raise cal.CalendarError("Use a range of at most 62 days with end_date >= start_date")
+            return ctx.calendar.list_events(start, end)
+
+        return guarded(run)
+
+    @mcp.tool(annotations=READ_ONLY, tags={"calendar"})
+    def find_free_slots(day: str, duration_minutes: int = 30) -> str:
+        """Find free time on a day (YYYY-MM-DD) between 09:00 and 17:00 for a meeting of the given length."""
+        return guarded(lambda: cal.find_free_slots(ctx.calendar, cal.parse_day(day), int(duration_minutes)))
+
+    @mcp.tool(annotations=WRITES, tags={"calendar"})
+    def create_event(title: str, start: str, end: str, attendees: str = "", description: str = "") -> str:
+        """Create a calendar event. start/end like 2026-12-04T14:00; attendees comma-separated. Requires approval."""
+
+        def run():
+            people = mail.parse_recipients(attendees) if attendees.strip() else []
+            return ctx.calendar.create(title, cal.parse_dt(start), cal.parse_dt(end), people, description)
+
+        return guarded(run)
+
+    @mcp.tool(annotations=WRITES, tags={"calendar"})
+    def update_event(event_id: str, title: str = "", start: str = "", end: str = "", description: str = "") -> str:
+        """Change an event's title, time or description (only the fields you pass). Requires approval."""
+
+        def run():
+            changes = {"title": title, "description": description}
+            changes["start"] = cal.parse_dt(start).strftime("%Y-%m-%dT%H:%M") if start else ""
+            changes["end"] = cal.parse_dt(end).strftime("%Y-%m-%dT%H:%M") if end else ""
+            return ctx.calendar.update(event_id, changes)
+
+        return guarded(run)
+
+    @mcp.tool(annotations=DELETES, tags={"calendar"})
+    def delete_event(event_id: str) -> str:
+        """Delete (cancel) a calendar event by id. Requires human approval."""
+        return guarded(lambda: ctx.calendar.delete(event_id))
+
+    # ----- local documents (RAG) ----------------------------------------------
+    @mcp.tool(annotations=READ_ONLY, tags={"rag"})
+    def search_documents(query: str, k: int = 4) -> str:
+        """Semantic search over the user's local documents (workspace/docs). Returns passages with their source."""
+        return guarded(ctx.kb.query, query, max(1, min(int(k), 8)))
+
+    # ----- files and notes -----------------------------------------------------
     @mcp.tool(annotations=READ_ONLY, tags={"files"})
     def list_files(pattern: str = "*") -> str:
         """List files in the workspace, optionally filtered by a glob pattern such as 'docs/*.md'."""
@@ -94,53 +195,13 @@ def build_server(settings: Settings | None = None, kb: KnowledgeBase | None = No
 
     @mcp.tool(annotations=WRITES, tags={"files"})
     def write_file(path: str, content: str) -> str:
-        """Create or overwrite a text file in the workspace. Requires human approval."""
+        """Create or overwrite a text file in the workspace (e.g. reports/topic.md). Requires human approval."""
         return guarded(files.write_file, ctx.root, path, content, ctx.settings.max_write_bytes)
-
-    # ----- git ---------------------------------------------------------------
-    @mcp.tool(annotations=READ_ONLY, tags={"git"})
-    def git_status(repo_path: str = "project") -> str:
-        """Show the branch and changed files of a Git repository in the workspace."""
-        return guarded(git_tools.git_status, ctx.root, repo_path)
-
-    @mcp.tool(annotations=READ_ONLY, tags={"git"})
-    def git_log(repo_path: str = "project", max_count: int = 10) -> str:
-        """Show recent commits (hash, date, author, message) of a Git repository in the workspace."""
-        return guarded(git_tools.git_log, ctx.root, repo_path, max_count)
-
-    @mcp.tool(annotations=READ_ONLY, tags={"git"})
-    def git_diff(repo_path: str = "project", file: str = "", staged: bool = False) -> str:
-        """Show uncommitted changes in a Git repository, optionally for a single file."""
-        return guarded(git_tools.git_diff, ctx.root, repo_path, file, staged)
-
-    # ----- notes -------------------------------------------------------------
-    @mcp.tool(annotations=READ_ONLY, tags={"notes"})
-    def list_notes() -> str:
-        """List saved notes with their titles."""
-        return guarded(notes.list_notes, ctx.root)
-
-    @mcp.tool(annotations=READ_ONLY, tags={"notes"})
-    def search_notes(query: str) -> str:
-        """Search saved notes for a text query."""
-        return guarded(notes.search_notes, ctx.root, query)
 
     @mcp.tool(annotations=WRITES, tags={"notes"})
     def add_note(title: str, body: str) -> str:
         """Save a markdown note (appends if a note with this title exists). Requires human approval."""
         return guarded(notes.add_note, ctx.root, title, body)
-
-    # ----- documents (RAG) ---------------------------------------------------
-    @mcp.tool(annotations=READ_ONLY, tags={"rag"})
-    def search_documents(query: str, k: int = 4) -> str:
-        """Semantic search over the indexed documents in workspace/docs. Returns the most relevant passages with their source file."""
-        k = max(1, min(int(k), 8))
-        return guarded(ctx.kb.query, query, k)
-
-    # ----- shell -------------------------------------------------------------
-    @mcp.tool(annotations=EXECUTES, tags={"shell"})
-    def run_shell(command: str) -> str:
-        """Run a single command (no pipes or redirects) in the workspace and return its output. Requires human approval."""
-        return guarded(shell.run_shell, ctx.root, command, ctx.settings.demo_mode)
 
     return mcp
 

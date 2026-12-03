@@ -1,10 +1,12 @@
 """End-to-end graph behaviour with a scripted LLM: routing, tool use and the approval gate."""
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from tests.fakes import ScriptedChatModel, tool_call
 from workstation.agent import Workstation
 from workstation.agents.graph import keyword_route, specialist_context
+from workstation.tools.calendar import SandboxCalendar
+from workstation.tools.mail import SandboxMail
 
 
 async def make(settings, kb, routes, responses):
@@ -12,119 +14,113 @@ async def make(settings, kb, routes, responses):
     return await Workstation.create(settings, llm=llm, kb=kb), llm
 
 
-async def test_docs_question_uses_rag_without_approval(settings, kb):
-    ws, _ = await make(
-        settings,
-        kb,
-        ["docs"],
-        [
-            tool_call("search_documents", {"query": "on-call stipend"}),
-            "The stipend is $400 per week [docs/engineering_handbook.md].",
-        ],
-    )
-    result = await ws.send("What is the on-call stipend?", "t1")
-    assert result.status == "done" and result.route == "docs"
-    assert "$400" in result.answer
+async def test_research_uses_web_tools_without_approval(settings, kb):
+    ws, llm = await make(settings, kb, ["research"], [
+        tool_call("web_search", {"query": "Model Context Protocol announced"}),
+        tool_call("fetch_page", {"url": "https://www.anthropic.com/news/model-context-protocol"}, "c2"),
+        "Anthropic announced MCP on Nov 25, 2024 [source](https://www.anthropic.com/news/model-context-protocol).",
+    ])  # fmt: skip
+    result = await ws.send("When was MCP announced?", "t1")
+    assert result.status == "done" and result.route == "research"
     calls = [e for e in result.events if e["type"] == "tool_call"]
-    assert calls[0]["tool"] == "search_documents" and calls[0]["ok"]
+    assert [c["tool"] for c in calls] == ["web_search", "fetch_page"] and all(c["ok"] for c in calls)
+    assert "Nov 25, 2024" in calls[1]["output"]
+    assert "Current date and time:" in llm.calls[0][0].content  # the prompt is given today's date
 
 
-async def test_write_pauses_for_approval_and_runs_when_approved(settings, kb):
-    ws, _ = await make(
-        settings,
-        kb,
-        ["dev"],
-        [
-            tool_call("write_file", {"path": "output/todo.md", "content": "- ship it"}),
-            "Saved output/todo.md.",
-        ],
-    )
-    paused = await ws.send("Create output/todo.md with '- ship it'", "t2")
-    assert paused.status == "needs_approval"
-    assert paused.pending[0]["tool"] == "write_file"
-    assert not (settings.workspace_dir / "output/todo.md").exists()  # nothing written yet
-
+async def test_send_email_pauses_and_sends_only_when_approved(settings, kb):
+    ws, _ = await make(settings, kb, ["outreach"], [
+        tool_call("send_email", {"to": "maria.garcia@contoso.example", "subject": "Times", "body": "Tue 2pm?"}),
+        "Sent.",
+    ])  # fmt: skip
+    paused = await ws.send("Reply to Maria with times", "t2")
+    assert paused.status == "needs_approval" and paused.pending[0]["tool"] == "send_email"
+    assert SandboxMail(settings.workspace_dir).sent() == []  # nothing sent yet
     done = await ws.decide("t2", approved=True)
     assert done.status == "done"
-    assert (settings.workspace_dir / "output/todo.md").read_text() == "- ship it"
+    assert SandboxMail(settings.workspace_dir).sent()[0]["subject"] == "Times"
 
 
-async def test_rejected_shell_command_never_runs(settings, kb):
-    ws, llm = await make(
-        settings,
-        kb,
-        ["dev"],
-        [
-            tool_call("run_shell", {"command": "ls"}),
-            "Okay, I did not run it.",
-        ],
-    )
-    paused = await ws.send("list files with ls", "t3")
-    assert paused.pending == [{"id": "call_run_shell", "tool": "run_shell", "args": {"command": "ls"}}]
+async def test_rejected_calendar_delete_never_runs(settings, kb):
+    ws, llm = await make(settings, kb, ["planner"], [tool_call("delete_event", {"event_id": "e5"}), "Okay, kept it."])
+    paused = await ws.send("Cancel my dentist appointment", "t3")
+    assert paused.pending == [{"id": "call_delete_event", "tool": "delete_event", "args": {"event_id": "e5"}}]
     done = await ws.decide("t3", approved=False)
     assert done.status == "done"
     assert not any(e["type"] == "tool_call" for e in done.events)
-    approval = next(e for e in done.events if e["type"] == "approval")
-    assert approval["approved"] is False and approval["actions"] == ["run_shell"]
-    # The agent was told about the rejection.
-    assert "REJECTED" in llm.calls[-1][-1].content
+    assert any(e["id"] == "e5" for e in SandboxCalendar(settings.workspace_dir)._load())
+    assert "REJECTED" in llm.calls[-1][-1].content  # the agent was told about the rejection
 
 
 async def test_mixed_batch_requires_approval_for_whole_batch(settings, kb):
-    ws, _ = await make(
-        settings,
-        kb,
-        ["dev"],
-        [
-            AIMessage(
-                "",
-                tool_calls=[
-                    {"name": "git_status", "args": {"repo_path": "project"}, "id": "a"},
-                    {"name": "add_note", "args": {"title": "Git", "body": "pricing changed"}, "id": "b"},
-                ],
-            ),
-            "Done.",
-        ],
-    )
-    paused = await ws.send("check git status and note it", "t4")
-    assert [p["tool"] for p in paused.pending] == ["add_note"]
+    ws, _ = await make(settings, kb, ["planner"], [
+        AIMessage("", tool_calls=[
+            {"name": "find_free_slots", "args": {"day": "2026-12-07", "duration_minutes": 30}, "id": "a"},
+            {"name": "create_event", "args": {"title": "Gym", "start": "2026-12-07T17:00",
+                                              "end": "2026-12-07T18:00"}, "id": "b"},
+        ]),
+        "Booked.",
+    ])  # fmt: skip
+    paused = await ws.send("find time and book gym", "t4")
+    assert [p["tool"] for p in paused.pending] == ["create_event"]
     done = await ws.decide("t4", approved=True)
     tools = {e["tool"]: e for e in done.events if e["type"] == "tool_call"}
-    assert tools["git_status"]["approved"] is None and tools["add_note"]["approved"] is True
-    assert (settings.workspace_dir / "notes/git.md").exists()
+    assert tools["find_free_slots"]["approved"] is None and tools["create_event"]["approved"] is True
 
 
 async def test_agent_cannot_use_tools_outside_its_role(settings, kb):
     ws, _ = await make(
-        settings,
-        kb,
-        ["docs"],
-        [
-            tool_call("git_log", {}),
-            "I can't do that.",
-        ],
+        settings, kb, ["research"], [tool_call("send_email", {"to": "a@b.com", "subject": "s", "body": "b"}), "Can't."]
     )
-    result = await ws.send("What does the handbook say?", "t5")
-    event = next(e for e in result.events if e["type"] == "tool_call")
-    assert not event["ok"] and "not available to the docs agent" in event["output"]
+    paused = await ws.send("look something up", "t5")
+    done = await ws.decide("t5", approved=True) if paused.status == "needs_approval" else paused
+    event = next(e for e in done.events if e["type"] == "tool_call")
+    assert not event["ok"] and "not available to the research agent" in event["output"]
+    assert SandboxMail(settings.workspace_dir).sent() == []
 
 
 async def test_router_failure_falls_back_to_keywords(settings, kb):
-    ws, _ = await make(settings, kb, [], ["Here is how to tailor your resume."])
-    result = await ws.send("Tailor my resume to the job description", "t6")
-    assert result.route == "resume"
-    assert result.events[0]["method"] == "keywords"
+    ws, _ = await make(settings, kb, [], ["Here is your schedule."])
+    result = await ws.send("What's on my calendar tomorrow?", "t6")
+    assert result.route == "planner" and result.events[0]["method"] == "keywords"
 
 
 async def test_step_limit_stops_runaway_loops(settings, kb):
     settings.max_agent_steps = 2
-    ws, _ = await make(settings, kb, ["dev"], [tool_call("list_files", {}, f"c{i}") for i in range(5)])
+    ws, _ = await make(settings, kb, ["research"], [tool_call("list_files", {}, f"c{i}") for i in range(5)])
     result = await ws.send("loop forever", "t7")
     assert result.status == "done" and "stopped after 2 steps" in result.answer
 
 
+async def test_last_step_asks_for_an_answer_without_tools(settings, kb):
+    settings.max_agent_steps = 2
+    responses = [tool_call("list_files", {}, "c0"), "Here is what I found so far."]
+    ws, llm = await make(settings, kb, ["research"], responses)
+    result = await ws.send("look around", "t9")
+    assert result.answer == "Here is what I found so far."
+    assert "last step" in llm.calls[-1][-1].content
+
+
+async def test_repeated_identical_call_returns_earlier_result(settings, kb):
+    responses = [tool_call("list_files", {}, "c0"), tool_call("list_files", {}, "c1"), "Done."]
+    ws, _ = await make(settings, kb, ["research"], responses)
+    result = await ws.send("list my files", "t10")
+    calls = [e for e in result.events if e["type"] == "tool_call"]
+    assert len(calls) == 2 and all(c["ok"] for c in calls)
+    assert "already made this exact call" in calls[1]["output"]
+
+
+async def test_web_search_budget_pushes_agent_to_read_results(settings, kb):
+    searches = [tool_call("web_search", {"query": f"python release {i}"}, f"s{i}") for i in range(5)]
+    ws, _ = await make(settings, kb, ["research"], [*searches, "Answer."])
+    result = await ws.send("when was python 3.13 released?", "t11")
+    calls = [e for e in result.events if e["type"] == "tool_call"]
+    assert [c["ok"] for c in calls] == [True] * 4 + [False]
+    assert "search limit reached" in calls[-1]["output"]
+
+
 async def test_multi_turn_memory(settings, kb):
-    ws, llm = await make(settings, kb, ["docs", "docs"], ["First answer.", "Second answer."])
+    ws, llm = await make(settings, kb, ["research", "research"], ["First answer.", "Second answer."])
     await ws.send("first question", "t8")
     await ws.send("follow up", "t8")
     texts = [m.content for m in llm.calls[-1]]
@@ -132,19 +128,14 @@ async def test_multi_turn_memory(settings, kb):
 
 
 def test_keyword_route():
-    assert keyword_route("Tailor my resume") == "resume"
-    assert keyword_route("show the git log") == "dev"
-    assert keyword_route("What is the vacation policy?") == "docs"
+    assert keyword_route("Email the recruiter back") == "outreach"
+    assert keyword_route("What meetings do I have on Friday?") == "planner"
+    assert keyword_route("Who invented the transistor?") == "research"
 
 
 def test_specialist_context_strips_old_tool_traffic():
-    from langchain_core.messages import HumanMessage, ToolMessage
-
     msgs = [
-        HumanMessage("q1"),
-        tool_call("read_file", {"path": "x"}),
-        ToolMessage("data", tool_call_id="call_read_file"),
-        AIMessage("a1"),
-        HumanMessage("q2"),
-    ]
+        HumanMessage("q1"), tool_call("read_file", {"path": "x"}),
+        ToolMessage("data", tool_call_id="call_read_file"), AIMessage("a1"), HumanMessage("q2"),
+    ]  # fmt: skip
     assert [m.content for m in specialist_context(msgs)] == ["q1", "a1", "q2"]
