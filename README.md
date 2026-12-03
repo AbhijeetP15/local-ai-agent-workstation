@@ -267,7 +267,8 @@ it has. All 6 invalid tool calls in the latest run are searches refused by that 
 `research-save-report`, still searches until the cap instead of opening the page it found, so it answers but never
 saves the report.
 
-The run was split across two days of the free tier's 500-requests-per-day quota and combined with `--merge`.
+The run hit the free tier's 500-requests-per-day quota partway through, so the last 10 tasks were re-run after the
+reset and combined with `--merge`.
 Average latency was 13.7 s per task.
 
 Full per-task results are in [`evals/results/`](evals/results/). You can re-run the evals from the **Actions → Evals** tab.
