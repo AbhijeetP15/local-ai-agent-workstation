@@ -25,7 +25,11 @@ def build_llm(settings: Settings) -> BaseChatModel:
     provider, model, temp = settings.llm_provider, settings.resolved_model, settings.temperature
     limiter = None
     if settings.resolved_rpm > 0:
-        limiter = InMemoryRateLimiter(requests_per_second=settings.resolved_rpm / 60, check_every_n_seconds=0.2)
+        # A small burst allowance keeps single questions snappy while staying under the per-minute quota.
+        limiter = InMemoryRateLimiter(
+            requests_per_second=settings.resolved_rpm / 60, check_every_n_seconds=0.2, max_bucket_size=3
+        )
+        limiter.available_tokens = 3  # start full instead of empty, so the first request doesn't wait
 
     if provider == "ollama":
         from langchain_ollama import ChatOllama

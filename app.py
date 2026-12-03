@@ -32,11 +32,22 @@ _lock = asyncio.Lock()
 
 async def get_workstation() -> Workstation:
     global _workstation
+    if _workstation is not None:
+        return _workstation
     async with _lock:
         if _workstation is None:
             seed_workspace(settings.workspace_dir)
             _workstation = await Workstation.create(settings)
     return _workstation
+
+
+async def warm_up() -> None:
+    """Load the agents, MCP server and embedding model before the first visitor asks anything."""
+    try:
+        ws = await get_workstation()
+        await ws.toolbox.call("search_documents", {"query": "warm up"})
+    except Exception as exc:  # noqa: BLE001 - e.g. a missing API key; the UI will show the error instead
+        print(f"Warm-up skipped: {exc}")
 
 
 def render_pending(pending: list[dict]) -> str:
@@ -231,6 +242,7 @@ DARK_MODE_JS = "() => { document.body.classList.add('dark'); }"
 THEME = gr.themes.Soft(primary_hue="indigo", neutral_hue="slate", font=gr.themes.GoogleFont("Inter"))
 
 if __name__ == "__main__":
+    asyncio.run(warm_up())
     build_ui().queue(default_concurrency_limit=4).launch(
         server_name=os.getenv("HOST", "127.0.0.1"),
         server_port=int(os.getenv("PORT", "7860")),

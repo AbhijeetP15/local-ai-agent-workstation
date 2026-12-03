@@ -28,6 +28,8 @@ ENV HOME=/home/user \
 
 # Bake ChromaDB's local embedding model into the image so the first request is fast.
 RUN python -c "from chromadb.utils.embedding_functions import DefaultEmbeddingFunction as E; E()(['warm up'])"
+# Pre-build the sample workspace and its ChromaDB index so the first question on a cold start is fast.
+RUN python -m workstation seed && python -m workstation ingest
 
 EXPOSE 7860
 CMD ["python", "app.py"]
