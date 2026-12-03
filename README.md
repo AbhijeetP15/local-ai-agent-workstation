@@ -17,6 +17,12 @@ measures routing and tool-call accuracy across 26 test tasks.
 **sample inbox and calendar** (nothing is really sent) and a free-tier LLM API, so the first load after a quiet
 period can take about a minute while the server wakes up. Run it locally to connect your real Gmail and Calendar.
 
+> **About the demo data:** everything in the demo is made up. The documents, the inbox (a recruiter at the fictional
+> Contoso AI, a manager, a friend) and the calendar are sample data generated around today's date, and "sent" emails
+> are saved to a sandbox outbox instead of being delivered. The sandbox resets every time the server restarts, and
+> **Reset sandbox** restores it at any time. Web research is real: the Researcher searches the live web.
+> The LLM API key lives only in the server's environment; visitors use the model through the app and never see it.
+
 ![Live agent board: an agent paused at the approval gate](docs/screenshot-approval.png)
 
 ## Features
