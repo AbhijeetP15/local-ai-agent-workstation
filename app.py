@@ -1,4 +1,4 @@
-"""Gradio web UI. Runs locally (`python app.py`) and as the public Hugging Face Space demo."""
+"""Gradio web UI. Runs locally (`python app.py`) and as the hosted public demo."""
 
 from __future__ import annotations
 

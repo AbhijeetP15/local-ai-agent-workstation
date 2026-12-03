@@ -4,7 +4,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 
-# Hugging Face Spaces run containers as uid 1000.
+# Run as an unprivileged user.
 RUN useradd -m -u 1000 user
 WORKDIR /app
 

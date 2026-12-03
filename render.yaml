@@ -1,0 +1,18 @@
+# One-click deploy of the public demo on Render's free tier (no credit card).
+# https://render.com/deploy?repo=https://github.com/AbhijeetP15/local-ai-agent-workstation
+services:
+  - type: web
+    name: local-ai-agent-workstation
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: WS_LLM_PROVIDER
+        value: gemini
+      - key: WS_DEMO_MODE
+        value: "true"
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

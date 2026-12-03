@@ -1,7 +1,7 @@
 # 🖥️ Local AI Agent Workstation
 
 [![CI](https://github.com/AbhijeetP15/local-ai-agent-workstation/actions/workflows/ci.yml/badge.svg)](https://github.com/AbhijeetP15/local-ai-agent-workstation/actions/workflows/ci.yml)
-[![Live demo](https://img.shields.io/badge/demo-Hugging%20Face%20Spaces-yellow)](DEMO_URL)
+[![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://local-ai-agent-workstation.onrender.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 
@@ -11,7 +11,8 @@ agents work through **file search, Git, notes and shell tools exposed over MCP w
 with **RAG over ChromaDB**, and **must get human approval before any file write or shell command**. An
 **evaluation harness** measures routing and tool-call accuracy across 28 test tasks.
 
-**[▶ Try the live demo](DEMO_URL)** (free hosted version: sandboxed workspace, free-tier LLM API)
+**[▶ Try the live demo](https://local-ai-agent-workstation.onrender.com)**. It runs on free hosting with a sandboxed workspace and a free-tier LLM API, so the
+first load after a quiet period can take about a minute while the server wakes up.
 
 ![Approval prompt in the web UI](docs/screenshot-approval.png)
 
@@ -131,6 +132,13 @@ cp .env.example .env
 python app.py
 ```
 
+### 4. Deploy your own free public demo
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/AbhijeetP15/local-ai-agent-workstation)
+
+`render.yaml` builds the Dockerfile on Render's free tier (no credit card) in sandboxed demo mode. Paste a free
+`GOOGLE_API_KEY` (or `GROQ_API_KEY` and set `WS_LLM_PROVIDER=groq`) when prompted.
+
 ### Use the MCP server from other clients
 
 The tool server is a standalone MCP server. For example, in Claude Desktop's `claude_desktop_config.json`:
@@ -217,7 +225,8 @@ workstation/
   llm.py              provider switch (Ollama / Groq / Gemini)
   agent.py            Workstation API used by the CLI, UI and evals
   cli.py              `workstation chat | ingest | mcp | seed`
-app.py                Gradio UI (local and Hugging Face Space)
+app.py                Gradio UI (local and the hosted demo)
+render.yaml           one-click free deploy of the demo
 evals/                tasks.jsonl + harness + results
 tests/                pytest suite with a scripted LLM (runs offline, no API keys)
 sample_workspace/     demo docs, notes and code
