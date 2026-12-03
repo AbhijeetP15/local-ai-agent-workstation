@@ -25,6 +25,22 @@ period can take about a minute while the server wakes up. Run it locally to conn
 
 ![Live agent board: an agent paused at the approval gate](docs/Screenshot-Ai-workstation.png)
 
+## Tech stack and skills
+
+| Area | Technologies and skills |
+|---|---|
+| **Languages** | Python 3.11+ (async/await, type hints, Pydantic), HTML/CSS |
+| **AI agents** | LangGraph (multi-agent supervisor, state graphs, checkpointing, `interrupt()` for human-in-the-loop), LangChain Core (tool calling, structured output) |
+| **LLMs** | Ollama (local `qwen2.5`), Google Gemini and Groq APIs, provider switching, client-side rate limiting, prompt engineering |
+| **Tool protocol** | Model Context Protocol (MCP) with FastMCP: tool servers, tool annotations, in-memory and stdio transports |
+| **RAG** | ChromaDB vector store, document chunking, local ONNX embeddings (all-MiniLM-L6-v2), semantic search |
+| **Integrations** | Gmail API and Google Calendar API (OAuth 2.0), DuckDuckGo search, web scraping with httpx and BeautifulSoup |
+| **Evaluation** | Custom eval harness (routing, tool-call and answer accuracy, approval compliance), reproducible runs with a pinned clock and recorded web pages |
+| **Safety and security** | Human approval gate, fail-closed permissions, sandboxed file access (path traversal protection), SSRF protection, secrets kept out of code |
+| **Testing** | pytest and pytest-asyncio with a scripted fake LLM (61 offline tests), Ruff linting and formatting |
+| **DevOps** | Docker, Docker Compose, GitHub Actions CI (lint, tests, Docker build and smoke test), Render deployment (infrastructure as code with `render.yaml`) |
+| **Frontend** | Gradio 6 with custom HTML/CSS: a live, streaming agent dashboard |
+
 ## Features
 
 | | |
