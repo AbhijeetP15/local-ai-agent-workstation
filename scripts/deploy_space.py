@@ -77,7 +77,11 @@ def main() -> None:
             delete_patterns=["*"],
         )
     print(f"Deployed to https://huggingface.co/spaces/{space}")
-    print(f"Live app: https://{space.replace('/', '-').replace('_', '-').lower()}.hf.space")
+    app_url = f"https://{space.replace('/', '-').replace('_', '-').replace('.', '-').lower()}.hf.space"
+    print(f"Live app: {app_url}")
+    if os.getenv("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+            fh.write(f"space_url=https://huggingface.co/spaces/{space}\napp_url={app_url}\n")
 
 
 if __name__ == "__main__":

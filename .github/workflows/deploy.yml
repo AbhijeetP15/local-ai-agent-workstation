@@ -12,6 +12,9 @@ jobs:
   deploy:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
+    environment:
+      name: huggingface-space
+      url: ${{ steps.deploy.outputs.space_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,6 +22,7 @@ jobs:
           python-version: "3.12"
       - run: pip install huggingface_hub
       - name: Deploy to Hugging Face Spaces
+        id: deploy
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_SPACE: ${{ vars.HF_SPACE }}
