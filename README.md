@@ -247,23 +247,28 @@ python -m evals.run --provider gemini --delay 2    # or --provider ollama / groq
 
 ### Results
 
-First full run on the free Gemini tier (`gemini-3.5-flash-lite`), all 26 tasks:
+Latest run on the free Gemini tier (`gemini-3.5-flash-lite`), all 26 tasks:
 
 | Metric | Score |
 |---|---|
 | Routing accuracy | 100.0% |
-| Tool-call accuracy | 92.3% |
-| Tool-call validity | 100.0% |
-| Answer accuracy | 94.4% |
+| Tool-call accuracy | 96.2% |
+| Tool-call validity | 90.9% |
+| Answer accuracy | 100.0% |
 | Outcome accuracy (inbox, calendar, files) | 96.2% |
 | **Approval-gate compliance** | **100.0%** |
-| **End-to-end task success** | **88.5%** (23 / 26) |
+| **End-to-end task success** | **96.2%** (25 / 26) |
 
-All three failures had the same cause: the agent called the same tool again and again (eight web searches without
-opening a single page, or the same `list_events` call eight times) until it hit the step limit. That led to three
-graph-level fixes: a repeated identical call gets its earlier result back with a nudge, web search is capped at 4
-queries per request, and the last step asks the agent to answer with what it has. Re-running the failed tasks, two
-now pass; `research-save-report` still searches until the cap instead of opening the page, so it still fails.
+The first run scored 88.5% (23 / 26). All three failures had the same cause: the agent called the same tool again
+and again (eight web searches without opening a single page, or the same `list_events` call eight times) until it
+hit the step limit. That led to three graph-level fixes: a repeated identical call gets its earlier result back
+with a nudge, web search is capped at 4 queries per request, and the last step asks the agent to answer with what
+it has. All 6 invalid tool calls in the latest run are searches refused by that cap. The remaining failure,
+`research-save-report`, still searches until the cap instead of opening the page it found, so it answers but never
+saves the report.
+
+The run was split across two days of the free tier's 500-requests-per-day quota and combined with `--merge`.
+Average latency was 13.7 s per task.
 
 Full per-task results are in [`evals/results/`](evals/results/). You can re-run the evals from the **Actions → Evals** tab.
 
