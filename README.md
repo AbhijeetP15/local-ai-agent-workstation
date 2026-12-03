@@ -23,7 +23,7 @@ period can take about a minute while the server wakes up. Run it locally to conn
 > **Reset sandbox** restores it at any time. Web research is real: the Researcher searches the live web.
 > The LLM API key lives only in the server's environment; visitors use the model through the app and never see it.
 
-![Live agent board: an agent paused at the approval gate](docs/screenshot-approval.png)
+![Live agent board: an agent paused at the approval gate](docs/Screenshot-Ai-workstation.png)
 
 ## Features
 
