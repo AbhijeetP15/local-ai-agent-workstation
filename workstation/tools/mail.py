@@ -84,7 +84,7 @@ class SandboxMail:
     def sent(self) -> list[dict]:
         if not self.outbox.exists():
             return []
-        return [json.loads(p.read_text()) for p in sorted(self.outbox.glob("*.json"))]
+        return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(self.outbox.glob("*.json"))]
 
 
 class GmailMail:

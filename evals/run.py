@@ -41,7 +41,7 @@ MAX_APPROVAL_ROUNDS = 6
 
 
 def load_tasks(path: Path = HERE / "tasks.jsonl") -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def _arg_ok(check: dict, calls: list[dict]) -> bool:
@@ -115,7 +115,7 @@ def score_task(task: dict, result: dict, workspace: Path) -> dict:
 
 
 async def run_task(task: dict, settings_base: dict, kb: KnowledgeBase, llm=None) -> dict:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         workspace = seed_workspace(Path(tmp) / "ws", today=EVAL_NOW.date())
         settings = Settings(
             **settings_base,
@@ -231,7 +231,7 @@ async def main_async(args) -> dict:
         base["model"] = args.model
     settings = Settings(**base, _env_file=None)
     tasks = [t for t in load_tasks() if not args.only or t["route"] == args.only or t["id"] == args.only]
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         kb = KnowledgeBase(Path(tmp) / "kb")
         kb.ingest_directory(seed_workspace(Path(tmp) / "seed", today=EVAL_NOW.date()))
         results = []
@@ -252,11 +252,13 @@ async def main_async(args) -> dict:
     out_dir.mkdir(exist_ok=True)
     slug = f"{settings.llm_provider}-{settings.resolved_model}".replace("/", "_").replace(":", "_")
     if args.merge and (out_dir / f"{slug}.json").exists():
-        results = merge_results(json.loads((out_dir / f"{slug}.json").read_text())["results"], results)
+        results = merge_results(json.loads((out_dir / f"{slug}.json").read_text(encoding="utf-8"))["results"], results)
         summary = summarise(results)
-    (out_dir / f"{slug}.json").write_text(json.dumps({"meta": meta, "summary": summary, "results": results}, indent=2))
+    (out_dir / f"{slug}.json").write_text(
+        json.dumps({"meta": meta, "summary": summary, "results": results}, indent=2), encoding="utf-8"
+    )
     markdown = to_markdown(meta, summary, results)
-    (out_dir / f"{slug}.md").write_text(markdown)
+    (out_dir / f"{slug}.md").write_text(markdown, encoding="utf-8")
     print("\n" + markdown)
     return summary
 
