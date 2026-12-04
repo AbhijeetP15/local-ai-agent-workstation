@@ -31,13 +31,13 @@ period can take about a minute while the server wakes up. Run it locally to conn
 |---|---|
 | **Languages** | Python 3.11+ (async/await, type hints, Pydantic), HTML/CSS |
 | **AI agents** | LangGraph (multi-agent supervisor, state graphs, checkpointing, `interrupt()` for human-in-the-loop), LangChain Core (tool calling, structured output) |
-| **LLMs** | Ollama (local `qwen2.5`), Google Gemini and Groq APIs, provider switching, client-side rate limiting, prompt engineering |
+| **LLMs** | Ollama (local `qwen2.5`), Google Gemini API (Groq also supported), provider switching, client-side rate limiting, prompt engineering |
 | **Tool protocol** | Model Context Protocol (MCP) with FastMCP: tool servers, tool annotations, in-memory and stdio transports |
 | **RAG** | ChromaDB vector store, document chunking, local ONNX embeddings (all-MiniLM-L6-v2), semantic search |
 | **Integrations** | Gmail API and Google Calendar API (OAuth 2.0), DuckDuckGo search, web scraping with httpx and BeautifulSoup |
 | **Evaluation** | Custom eval harness (routing, tool-call and answer accuracy, approval compliance), reproducible runs with a pinned clock and recorded web pages |
 | **Safety and security** | Human approval gate, fail-closed permissions, sandboxed file access (path traversal protection), SSRF protection, secrets kept out of code |
-| **Testing** | pytest and pytest-asyncio with a scripted fake LLM (61 offline tests), Ruff linting and formatting |
+| **Testing** | pytest and pytest-asyncio with a scripted fake LLM (62 offline tests), Ruff linting and formatting |
 | **DevOps** | Docker, Docker Compose, GitHub Actions CI (lint, tests, Docker build and smoke test), Render deployment (infrastructure as code with `render.yaml`) |
 | **Frontend** | Gradio 6 with custom HTML/CSS: a live, streaming agent dashboard |
 
@@ -54,8 +54,8 @@ period can take about a minute while the server wakes up. Run it locally to conn
 | 📚 **RAG with ChromaDB** | Documents are chunked, embedded locally (ONNX MiniLM, no API calls) and stored in a persistent ChromaDB collection. |
 | 📏 **Eval harness** | 26 tasks score routing, tool selection and arguments, answer facts, approval-gate compliance and the final state of the inbox, calendar and files. |
 | 📺 **Live agent board** | The web UI streams every graph step: the supervisor handing off the task, each agent's status (thinking, using tools, waiting for you, done), MCP tools lighting up as they are called, and the approval gate. |
-| 🔒 **Safe by default** | File paths are confined to the workspace, the page reader refuses private and local network addresses, emails go to at most 5 valid recipients, and the public demo uses a sandbox inbox and calendar. |
-| 🔁 **Provider switch** | `ollama` (local, default) · `groq` · `gemini`. Same code, one environment variable. |
+| 🔒 **Safe by default** | File paths are confined to the workspace, file writes are capped at 50 KB, the page reader refuses private and local network addresses, emails go to at most 5 valid recipients, and the public demo uses a sandbox inbox and calendar. |
+| 🔁 **Provider switch** | `ollama` (local, default) · `gemini` · `groq`. Same code, one environment variable. Ollama and Gemini have been run end to end; the Groq path is implemented but hasn't been evaluated yet. |
 
 ### Is it really local?
 
@@ -144,7 +144,7 @@ Tests prove each layer (`tests/test_graph.py`), and the eval harness checks comp
 ### 1. Fully local with Ollama (private, free)
 
 Everything, including the LLM, runs on your own computer. No API keys, no cost, and nothing leaves your machine
-except the web searches the Researcher makes.
+except the Researcher's web searches and the pages it opens.
 
 **Requirements:** Python 3.11+, Git, and about 6 GB of free disk space.
 
@@ -279,7 +279,8 @@ Or inspect it with `npx @modelcontextprotocol/inspector python -m workstation.mc
 | `WS_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server |
 | `WS_WORKSPACE_DIR` | `workspace` | The only folder the tools can touch |
 | `WS_CHROMA_DIR` | `.chroma` | ChromaDB persistence |
-| `WS_DEMO_MODE` | `false` | Public-demo mode: size-capped writes, sandbox reset on start |
+| `WS_DEMO_MODE` | `false` | Public-demo mode: resets the sandbox inbox and calendar every time the app starts |
+| `WS_MAX_WRITE_BYTES` | `50000` | Largest file `write_file` may create (all modes) |
 | `WS_WEB_MODE` | `live` | `live` = DuckDuckGo search and real pages, `fixture` = recorded pages (tests, evals) |
 | `WS_GOOGLE_MODE` | `sandbox` | `sandbox` = sample inbox and calendar, `live` = your Gmail and Google Calendar |
 | `WS_GOOGLE_CLIENT_SECRETS` | `credentials.json` | OAuth desktop client used by `workstation google-login` |
@@ -336,6 +337,11 @@ The run hit the free tier's 500-requests-per-day quota partway through, so the l
 reset and combined with `--merge`.
 Average latency was 13.7 s per task.
 
+Local check: the 8 planner tasks on `qwen2.5:7b` (Ollama, RTX 4060 laptop GPU) scored 2 / 8 (25%), with 100%
+routing and approval compliance. The two read-only lookups passed; the booking, moving and cancelling tasks failed.
+That run is not committed; reproduce it with `python -m evals.run --provider ollama --only planner`. Groq hasn't been
+evaluated yet.
+
 Full per-task results are in [`evals/results/`](evals/results/). You can re-run the evals from the **Actions → Evals** tab.
 
 ## Project structure
@@ -390,9 +396,12 @@ Docker image and smoke-tests the container.
 
 ## Limitations
 
-* Small local models (≤3B) route well but sometimes pick weaker tool arguments; 7B+ is recommended.
+* Small local models are much weaker at multi-step changes. With `qwen2.5:7b` on an RTX 4060 laptop GPU, the 8
+  planner tasks scored 2 / 8 (25%): routing and approval compliance stayed at 100%, but the model fumbled booking,
+  moving and cancelling events. Larger local models or the cloud providers do much better (96.2% on Gemini).
 * The public demo shares one sandbox between visitors; use **Reset sandbox** to restore it.
-* DuckDuckGo search can rate-limit heavy use; the Researcher then falls back to the pages and documents it has.
+* DuckDuckGo can rate-limit heavy use. The search tool then returns an error, and the Researcher has to answer from
+  what it already found or say that it couldn't search.
 * Email is plain text, and attachments aren't supported yet.
 
 ## License

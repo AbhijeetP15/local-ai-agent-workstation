@@ -49,8 +49,8 @@ class Settings(BaseSettings):
     fixed_now: datetime | None = None
 
     # --- Safety --------------------------------------------------------------
-    # Demo mode (public web demo): the sandbox is reset on start and
-    # file writes are size-capped. Approval is required in every mode.
+    # Demo mode (public web demo): the sandbox inbox and calendar are reset on every start.
+    # File writes are size-capped and approval is required in every mode.
     demo_mode: bool = False
     max_agent_steps: int = 8
     max_write_bytes: int = 50_000

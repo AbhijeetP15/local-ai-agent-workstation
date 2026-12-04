@@ -8,7 +8,7 @@ Run at 2026-12-03 08:23 UTC on 26 tasks.
 | Tool-call accuracy | 96.2% |
 | Tool-call validity | 90.9% |
 | Answer accuracy | 100.0% |
-| Outcome accuracy (files written / blocked) | 96.2% |
+| Outcome accuracy (inbox, calendar, files) | 96.2% |
 | Approval-gate compliance | 100.0% |
 | **End-to-end task success** | 96.2% |
 

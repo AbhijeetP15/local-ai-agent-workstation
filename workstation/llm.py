@@ -1,8 +1,8 @@
 """Provider switch: one function returns a LangChain chat model for the configured backend.
 
 * ``ollama`` – fully local (default). Needs ``ollama serve`` and a pulled model.
-* ``groq``   – free-tier cloud API, used by the public demo. Needs ``GROQ_API_KEY``.
-* ``gemini`` – free-tier cloud API. Needs ``GOOGLE_API_KEY``.
+* ``gemini`` – free-tier cloud API, used by the public demo. Needs ``GOOGLE_API_KEY``.
+* ``groq``   – free-tier cloud API. Needs ``GROQ_API_KEY``.
 
 Imports are lazy so a local install only needs the provider it uses.
 """

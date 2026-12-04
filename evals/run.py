@@ -205,7 +205,7 @@ def to_markdown(meta: dict, summary: dict, results: list[dict]) -> str:
         ("tool_call_accuracy", "Tool-call accuracy"),
         ("tool_call_validity", "Tool-call validity"),
         ("answer_accuracy", "Answer accuracy"),
-        ("outcome_accuracy", "Outcome accuracy (files written / blocked)"),
+        ("outcome_accuracy", "Outcome accuracy (inbox, calendar, files)"),
         ("approval_compliance", "Approval-gate compliance"),
         ("task_success", "**End-to-end task success**"),
     ]:

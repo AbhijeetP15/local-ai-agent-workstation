@@ -139,3 +139,20 @@ def test_specialist_context_strips_old_tool_traffic():
         ToolMessage("data", tool_call_id="call_read_file"), AIMessage("a1"), HumanMessage("q2"),
     ]  # fmt: skip
     assert [m.content for m in specialist_context(msgs)] == ["q1", "a1", "q2"]
+
+
+async def test_executor_refuses_unapproved_calls_even_if_routing_is_bypassed(settings, kb):
+    """Layer 2 of the gate: the tool node itself re-checks approval, independent of graph routing."""
+    ws, _ = await make(settings, kb, [], [])
+    state = {
+        "route": "outreach",
+        "approved_ids": [],
+        "messages": [
+            HumanMessage("send it"),
+            tool_call("send_email", {"to": "a@b.com", "subject": "s", "body": "b"}, "x1"),
+        ],
+    }
+    result = await ws.graph.nodes["tools"].bound.ainvoke(state)
+    [event] = result["events"]
+    assert not event["ok"] and "not approved" in event["output"]
+    assert SandboxMail(settings.workspace_dir).sent() == []
